@@ -428,7 +428,7 @@ Cosa vuol dire `DeleteBehavior.Restrict` in concreto? Nella [documentazione Micr
 
 *The [second option](https://learn.microsoft.com/en-us/ef/core/saving/cascade-delete#when-cascading-behaviors-happen) is valid for any kind of relationship and is known as "cascade delete".*
 
-Con il vincolo imposto sulla "molti a molti" `SviluppaProdotto` bisogna prestare attenzione quando si vuole eliminare un elemento che è collegato a qualche riga della tabella `SviluppaProdotto`. Infatti, ad esempio, se si volesse eliminare uno sviluppatore di cui sono presenti dei prodotti nel database, si dovrebbe prima eliminare tutte le righe nella tabella `SviluppaProdotto` che puntano allo sviluppatore che si vuole eliminare e poi si potrebbe procedere all'eliminazione dello sviluppatore. Allo stesso modo, se si volesse eliminare un prodotto per cui ci sono righe collegate in `SviluppaProdotto` bisognerebbe prima eliminare tali righe in `SviluppaProdotto` e poi si potrebbe procedere all'eliminazione del prodotto.
+Con il vincolo imposto sulla "molti a molti" `SviluppaProdotto` bisogna prestare attenzione quando si vuole eliminare un elemento che è collegato a qualche riga della tabella `SviluppaProdotto`. Infatti, ad esempio, se si volesse eliminare uno sviluppatore di cui sono presenti dei prodotti nel database, si dovrebbe prima eliminare tutte le righe nella tabella `SviluppaProdotto` che puntano allo sviluppatore che si vuole eliminare e poi si potrebbe procedere all'eliminazione dello sviluppatore. Allo stesso modo, se si volesse eliminare un prodotto per cui ci sono righe collegate in `SviluppaProdotto` bisognerebbe prima eliminare tali righe in `SviluppaProdotto` e poi si potrebbe procedere all'eliminazione del prodotto. Lo stesso accorgimento vale anche quando si elimina un'`Azienda` i cui prodotti o sviluppatori compaiono in `SviluppaProdotto`: poiché la cancellazione a cascata dell'azienda propagherebbe l'eliminazione verso `Prodotti` e `Sviluppatori`, il vincolo `DeleteBehavior.Restrict` su `SviluppaProdotto` bloccherebbe comunque l'operazione se prima non venissero rimosse le relative associazioni.
 
 #### Secondo modo per gestire la *molti a molti*
 
@@ -765,30 +765,32 @@ using Microsoft.EntityFrameworkCore;
 
 namespace AziendaAPI.Endpoints;
 
-//gestione aziende
+// Gestione aziende
 public static class AziendaEndpoints
 {
     public static void MapAziendaEndpoints(this WebApplication app)
     {
-        app.MapGet("/aziende",
-            async (AziendaDbContext db)
-            => Results.Ok(await db.Aziende.Select(x => new AziendaDTO(x)).ToListAsync()));
+        app.MapGet("/aziende", async (AziendaDbContext db) =>
+            Results.Ok(await db.Aziende
+                .AsNoTracking()
+                .Select(a => new AziendaDTO(a))
+                .ToListAsync()));
 
-        app.MapPost("/aziende",
-            async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
+        app.MapPost("/aziende", async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
         {
             var azienda = new Azienda { Nome = aziendaDTO.Nome, Indirizzo = aziendaDTO.Indirizzo };
-            await db.Aziende.AddAsync(azienda);
+            db.Aziende.Add(azienda);
             await db.SaveChangesAsync();
             return Results.Created($"/aziende/{azienda.Id}", new AziendaDTO(azienda));
         });
 
         app.MapGet("/aziende/{id}", async (AziendaDbContext db, int id) =>
-        await db.Aziende.FindAsync(id)
-         is Azienda azienda
-                    ? Results.Ok(new AziendaDTO(azienda))
-                    : Results.NotFound()
-        );
+            await db.Aziende
+                .AsNoTracking()
+                .FirstOrDefaultAsync(a => a.Id == id)
+            is Azienda azienda
+                ? Results.Ok(new AziendaDTO(azienda))
+                : Results.NotFound());
 
         app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
         {
@@ -799,19 +801,27 @@ public static class AziendaEndpoints
             await db.SaveChangesAsync();
             return Results.NoContent();
         });
-        app.MapDelete("/azienda/{id}", async (AziendaDbContext db, int id) =>
+
+        app.MapDelete("/aziende/{id}", async (AziendaDbContext db, int id) =>
         {
             var azienda = await db.Aziende.FindAsync(id);
             if (azienda is null)
             {
                 return Results.NotFound();
             }
+
+            // Elimina prima le associazioni in SviluppaProdotti collegate ai prodotti o agli sviluppatori dell'azienda:
+            // necessario perché le FK di SviluppaProdotti hanno DeleteBehavior.Restrict e bloccherebbero la cascade delete.
+            var righeDaEliminare = await db.SviluppaProdotti
+                .Where(sp => sp.Prodotto.AziendaId == id || sp.Sviluppatore.AziendaId == id)
+                .ToListAsync();
+            db.SviluppaProdotti.RemoveRange(righeDaEliminare);
+
             db.Aziende.Remove(azienda);
             await db.SaveChangesAsync();
-            return Results.Ok();
+            return Results.NoContent();
         });
     }
-
 }
 ```
 
@@ -829,51 +839,53 @@ public static class ProdottoEndpoints
 {
     public static void MapProdottoEndpoints(this WebApplication app)
     {
-
         app.MapGet("/aziende/{id}/prodotti", async (AziendaDbContext db, int id) =>
         {
-            Azienda? azienda = await db.Aziende.Where(a => a.Id == id).Include(a => a.Prodotti).FirstOrDefaultAsync();
-            if (azienda != null)
-            {
-                return Results.Ok(azienda.Prodotti.Select(p => new ProdottoDTO(p)).ToList());
-            }
-            else
+            if (!await db.Aziende.AnyAsync(a => a.Id == id))
             {
                 return Results.NotFound();
             }
+
+            var prodotti = await db.Prodotti
+                .AsNoTracking()
+                .Where(p => p.AziendaId == id)
+                .Select(p => new ProdottoDTO(p))
+                .ToListAsync();
+
+            return Results.Ok(prodotti);
         });
 
         app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoDTO prodottoDTO) =>
         {
-            Azienda? azienda = await db.Aziende.FindAsync(id);
-            if (azienda != null)
-            {
-                Prodotto prodotto = new() { Nome = prodottoDTO.Nome, Descrizione = prodottoDTO.Descrizione, AziendaId = azienda.Id };
-                await db.Prodotti.AddAsync(prodotto);
-                await db.SaveChangesAsync();
-                return Results.Created($"/aziende/{id}/prodotti/{prodotto.Id}", new ProdottoDTO(prodotto));
-            }
-            else
+            if (!await db.Aziende.AnyAsync(a => a.Id == id))
             {
                 return Results.NotFound();
             }
+
+            Prodotto prodotto = new()
+            {
+                Nome = prodottoDTO.Nome,
+                Descrizione = prodottoDTO.Descrizione,
+                AziendaId = id
+            };
+            db.Prodotti.Add(prodotto);
+            await db.SaveChangesAsync();
+            return Results.Created($"/prodotti/{prodotto.Id}", new ProdottoDTO(prodotto));
         });
 
-        app.MapGet("/prodotti", async (AziendaDbContext db) => Results.Ok(await db.Prodotti.Select(x => new ProdottoDTO(x)).ToListAsync()));
+        app.MapGet("/prodotti", async (AziendaDbContext db) =>
+            Results.Ok(await db.Prodotti
+                .AsNoTracking()
+                .Select(p => new ProdottoDTO(p))
+                .ToListAsync()));
 
         app.MapGet("/prodotti/{id}", async (AziendaDbContext db, int id) =>
-        {
-            Prodotto? prodotto = await db.Prodotti.Where(p => p.Id == id).FirstOrDefaultAsync();
-            if (prodotto != null)
-            {
-                return Results.Ok(new ProdottoDTO(prodotto));
-            }
-            else
-            {
-                return Results.NotFound();
-            }
-
-        });
+            await db.Prodotti
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == id)
+            is Prodotto prodotto
+                ? Results.Ok(new ProdottoDTO(prodotto))
+                : Results.NotFound());
 
         app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoDTO updateProdotto, int id) =>
         {
@@ -892,21 +904,19 @@ public static class ProdottoEndpoints
             {
                 return Results.NotFound();
             }
-            else
-            {
-                //elimina prima le righe in SviluppaProdotti
-                //questa azione è necessaria perché è stato configurato l'opzione .OnDelete(DeleteBehavior.Restrict) sulla tabella SviluppaProdotto
-                //nel collegamento sulla chiave esterna verso Prodotto
-                //Se non avessimo impostato questa opzione sarebbe bastato eliminare il prodotto e, a cascata, sarebbero state eliminate anche tutte le 
-                //righe delle tabelle collegate tramite foreign key a quel prodotto.
-                var righeDaEliminareInSviluppaProdotti = db.SviluppaProdotti.Where(sp => sp.ProdottoId == id);
-                db.SviluppaProdotti.RemoveRange(righeDaEliminareInSviluppaProdotti);
-                //poi elimina il prodotto
-                db.Prodotti.Remove(prodotto);
-                //salva le modifiche nel database
-                await db.SaveChangesAsync();
-                return Results.Ok();
-            }
+
+            // Elimina prima le righe in SviluppaProdotti:
+            // necessario perché è stata configurata l'opzione .OnDelete(DeleteBehavior.Restrict) sulla chiave esterna verso Prodotto.
+            // Si materializza la query con ToListAsync() prima di RemoveRange per evitare una SELECT sincrona bloccante.
+            var righeDaEliminareInSviluppaProdotti = await db.SviluppaProdotti
+                .Where(sp => sp.ProdottoId == id)
+                .ToListAsync();
+            db.SviluppaProdotti.RemoveRange(righeDaEliminareInSviluppaProdotti);
+
+            // Poi elimina il prodotto (tutto nella stessa transazione di SaveChangesAsync)
+            db.Prodotti.Remove(prodotto);
+            await db.SaveChangesAsync();
+            return Results.NoContent();
         });
     }
 }
@@ -915,7 +925,6 @@ public static class ProdottoEndpoints
 ```cs
 //file SviluppatoreEndpoints.cs
 
-using System;
 using AziendaAPI.Data;
 using AziendaAPI.Model;
 using AziendaAPI.ModelDTO;
@@ -928,108 +937,99 @@ public static class SviluppatoreEndpoints
 {
     public static void MapSviluppatoreEndpoints(this WebApplication app)
     {
-        app.MapGet("/sviluppatori", async (AziendaDbContext db) => Results.Ok(await db.Sviluppatori.Select(x => new SviluppatoreDTO(x)).ToListAsync()));
+        app.MapGet("/sviluppatori", async (AziendaDbContext db) =>
+            Results.Ok(await db.Sviluppatori
+                .AsNoTracking()
+                .Select(s => new SviluppatoreDTO(s))
+                .ToListAsync()));
 
         app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreDTO sviluppatoreDTO) =>
         {
-            Azienda? azienda = await db.Aziende.FindAsync(id);
-            if (azienda != null)
-            {
-                Sviluppatore sviluppatore = new() { Nome = sviluppatoreDTO.Nome, Cognome = sviluppatoreDTO.Cognome, AziendaId = azienda.Id };
-                await db.Sviluppatori.AddAsync(sviluppatore);
-                await db.SaveChangesAsync();
-                return Results.Created($"/aziende/{id}/sviluppatori/{sviluppatore.Id}", new SviluppatoreDTO(sviluppatore));
-            }
-            else
+            if (!await db.Aziende.AnyAsync(a => a.Id == id))
             {
                 return Results.NotFound();
             }
+
+            Sviluppatore sviluppatore = new()
+            {
+                Nome = sviluppatoreDTO.Nome,
+                Cognome = sviluppatoreDTO.Cognome,
+                AziendaId = id
+            };
+            db.Sviluppatori.Add(sviluppatore);
+            await db.SaveChangesAsync();
+            return Results.Created($"/sviluppatori/{sviluppatore.Id}", new SviluppatoreDTO(sviluppatore));
         });
 
         app.MapGet("/prodotti/{id}/sviluppatori", async (AziendaDbContext db, int id) =>
         {
-            Prodotto? prodotto = await db.Prodotti.
-                Where(p => p.Id == id).
-                Include(p => p.SviluppaProdotti).
-                ThenInclude(s => s.Sviluppatore).
-                FirstOrDefaultAsync();
-            if (prodotto != null)
-            {
-                return Results.Ok(prodotto.SviluppaProdotti.Select(x => new SviluppatoreDTO(x.Sviluppatore)).ToList());
-            }
-            else
+            if (!await db.Prodotti.AnyAsync(p => p.Id == id))
             {
                 return Results.NotFound();
             }
+
+            var sviluppatori = await db.Sviluppatori
+                .AsNoTracking()
+                .Where(s => s.Prodotti.Any(p => p.Id == id))
+                .Select(s => new SviluppatoreDTO(s))
+                .ToListAsync();
+
+            return Results.Ok(sviluppatori);
         });
 
         app.MapGet("/aziende/{id}/sviluppatori",
             async (AziendaDbContext db, int id, [FromQuery(Name = "prodottoId")] int? prodottoId) =>
             {
-                //questo è il caso in cui non è stato specificato il prodottoId nella query string
-                //si deve restituire l'elenco degli sviluppatori dell'azienda di cui è stato fornito l'aziendaId
-                if (prodottoId == null)
+                if (!await db.Aziende.AnyAsync(a => a.Id == id))
                 {
-                    Azienda? azienda = await db.Aziende.
-                    Where(a => a.Id == id).
-                    Include(a => a.Sviluppatori).
-                    FirstOrDefaultAsync();
-
-                    if (azienda != null)
-                    {
-                        return Results.Ok(azienda.Sviluppatori.Select(x => new SviluppatoreDTO(x)).ToList());
-                    }
-                    else
-                    {
-                        return Results.NotFound();
-                    }
-                }
-                else //questo è il caso in cui è stato specificato anche il prodottoId
-                {
-                    Prodotto? prodotto = await db.Prodotti.FindAsync(prodottoId);
-                    if (prodotto == null)
-                    {
-                        return Results.NotFound();
-                    }
-                    else
-                    {
-                        //si deve controllare che il prodotto appartenga all'azienda specificata mediante AziendaId
-                        if (prodotto.AziendaId != id)
-                        {
-                            return Results.BadRequest($"Il prodotto con prodottoId={prodottoId} non appartiene alla'azienda con id={id}");
-                        }
-                        else
-                        {
-                            //si effettua la join tra Sviluppatori e SviluppaProdotti per ottenere gli sviluppatori che 
-                            //hanno partecipato allo sviluppo di un determinato prodotto
-                            List<Sviluppatore> listaSviluppatori =
-                                await db.Sviluppatori.Where(s => s.AziendaId == id).
-                                Join(db.SviluppaProdotti.Where(sp => sp.ProdottoId == prodottoId),
-                                    s => s.Id,
-                                    sp => sp.SviluppatoreId,
-                                    (s, sp) => s).ToListAsync();
-                            return Results.Ok(listaSviluppatori.Select(s => new SviluppatoreDTO(s)));
-                        }
-
-                    }
-
+                    return Results.NotFound();
                 }
 
+                // Caso in cui non è stato specificato prodottoId nella query string:
+                // restituisce tutti gli sviluppatori dell'azienda
+                if (prodottoId is null)
+                {
+                    var sviluppatori = await db.Sviluppatori
+                        .AsNoTracking()
+                        .Where(s => s.AziendaId == id)
+                        .Select(s => new SviluppatoreDTO(s))
+                        .ToListAsync();
+
+                    return Results.Ok(sviluppatori);
+                }
+
+                // Caso in cui è stato specificato anche prodottoId:
+                // verifica che il prodotto esista e appartenga all'azienda indicata
+                Prodotto? prodotto = await db.Prodotti
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.Id == prodottoId);
+
+                if (prodotto is null)
+                {
+                    return Results.NotFound();
+                }
+
+                if (prodotto.AziendaId != id)
+                {
+                    return Results.BadRequest($"Il prodotto con prodottoId={prodottoId} non appartiene all'azienda con id={id}");
+                }
+
+                var sviluppatoriProdotto = await db.Sviluppatori
+                    .AsNoTracking()
+                    .Where(s => s.AziendaId == id && s.Prodotti.Any(p => p.Id == prodottoId))
+                    .Select(s => new SviluppatoreDTO(s))
+                    .ToListAsync();
+
+                return Results.Ok(sviluppatoriProdotto);
             });
 
         app.MapGet("/sviluppatori/{id}", async (AziendaDbContext db, int id) =>
-        {
-            Sviluppatore? sviluppatore = await db.Sviluppatori.FindAsync(id);
-            if (sviluppatore != null)
-            {
-                return Results.Ok(new SviluppatoreDTO(sviluppatore));
-            }
-            else
-            {
-                return Results.NotFound();
-            }
-
-        });
+            await db.Sviluppatori
+                .AsNoTracking()
+                .FirstOrDefaultAsync(s => s.Id == id)
+            is Sviluppatore sviluppatore
+                ? Results.Ok(new SviluppatoreDTO(sviluppatore))
+                : Results.NotFound());
 
         app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreDTO updateSviluppatore, int id) =>
         {
@@ -1048,31 +1048,27 @@ public static class SviluppatoreEndpoints
             {
                 return Results.NotFound();
             }
-            else
-            {
-                //si elimina prima le righe in SviluppaProdotti
-                //questa azione è necessaria perché è stato configurato l'opzione .OnDelete(DeleteBehavior.Restrict) sulla tabella SviluppaProdotto
-                //nel collegamento sulla chiave esterna verso Sviluppatore
-                //Se non avessimo impostato questa opzione sarebbe bastato eliminare lo sviluppatore e, a cascata, sarebbero state eliminate anche tutte le 
-                //righe delle tabelle collegate tramite foreign key a quello sviluppatore.
-                var righeDaEliminareInSviluppaProdotti = db.SviluppaProdotti.Where(sp => sp.SviluppatoreId == id);
-                db.SviluppaProdotti.RemoveRange(righeDaEliminareInSviluppaProdotti);
-                //poi elimino il prodotto
-                db.Sviluppatori.Remove(sviluppatore);
-                //salvo le modifiche nel database
-                await db.SaveChangesAsync();
-                return Results.Ok();
-            }
+
+            // Elimina prima le righe in SviluppaProdotti:
+            // necessario perché è stata configurata l'opzione .OnDelete(DeleteBehavior.Restrict) sulla chiave esterna verso Sviluppatore.
+            // Si materializza la query con ToListAsync() prima di RemoveRange per evitare una SELECT sincrona bloccante.
+            var righeDaEliminareInSviluppaProdotti = await db.SviluppaProdotti
+                .Where(sp => sp.SviluppatoreId == id)
+                .ToListAsync();
+            db.SviluppaProdotti.RemoveRange(righeDaEliminareInSviluppaProdotti);
+
+            // Poi elimina lo sviluppatore (tutto nella stessa transazione di SaveChangesAsync)
+            db.Sviluppatori.Remove(sviluppatore);
+            await db.SaveChangesAsync();
+            return Results.NoContent();
         });
     }
-
 }
 ```
 
 ```cs
 //file SviluppaProdottiEndpoints.cs
 
-using System;
 using AziendaAPI.Data;
 using AziendaAPI.Model;
 using Microsoft.EntityFrameworkCore;
@@ -1081,81 +1077,66 @@ namespace AziendaAPI.Endpoints;
 
 public static class SviluppaProdottiEndpoints
 {
-
     public static void MapSviluppaProdottoEndpoints(this WebApplication app)
     {
         app.MapPost("/sviluppa-prodotto/{sviluppatoreId}/{prodottoId}",
             async (AziendaDbContext db, int sviluppatoreId, int prodottoId) =>
             {
-                Prodotto? prodotto = await db.Prodotti.FindAsync(prodottoId);
-                Sviluppatore? sviluppatore = await db.Sviluppatori.FindAsync(sviluppatoreId);
+                Prodotto? prodotto = await db.Prodotti
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.Id == prodottoId);
+                Sviluppatore? sviluppatore = await db.Sviluppatori
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == sviluppatoreId);
 
-                //controlla che l'associazione non sia già stata creata
-                SviluppaProdotto? rigaInTabella = await db.SviluppaProdotti.
-                    Where(sp => sp.SviluppatoreId == sviluppatoreId && sp.ProdottoId == prodottoId).
-                    FirstOrDefaultAsync();
-                //la riga esiste già - nessuna azione da effettuare
-                if (rigaInTabella != null)
-                {
-
-                    return Results.NoContent();
-                }
-                //la riga non esiste e ci sono il prodotto e lo sviluppatore nelle rispettive tabelle
-                if (prodotto != null && sviluppatore != null)
-                {
-                    //controlla che sviluppatore e prodotto appartengano alla stessa azienda
-                    bool prodottoSviluppatoreStessaAzienda = prodotto.AziendaId == sviluppatore.AziendaId;
-                    //si deve creare la riga in tabella
-                    if (prodottoSviluppatoreStessaAzienda)
-                    {
-                        var rigaDaCreare = new SviluppaProdotto() { ProdottoId = prodottoId, SviluppatoreId = sviluppatoreId };
-                        db.SviluppaProdotti.Add(rigaDaCreare);
-                        await db.SaveChangesAsync();
-                        return Results.NoContent();
-                    }
-                    else //sviluppatore e prodotto NON appartengano alla stessa azienda
-                    {
-                        return Results.BadRequest($"Sviluppatore e prodotto non appartengono alla stessa azienda");
-                    }
-                }
-                else //almeno uno dei due id non è stato trovato
+                // Almeno uno dei due id non è stato trovato
+                if (prodotto is null || sviluppatore is null)
                 {
                     return Results.NotFound();
                 }
+
+                // Controlla che sviluppatore e prodotto appartengano alla stessa azienda
+                if (prodotto.AziendaId != sviluppatore.AziendaId)
+                {
+                    return Results.BadRequest("Sviluppatore e prodotto non appartengono alla stessa azienda");
+                }
+
+                // Controlla che l'associazione non sia già stata creata
+                bool associazioneEsistente = await db.SviluppaProdotti
+                    .AnyAsync(sp => sp.SviluppatoreId == sviluppatoreId && sp.ProdottoId == prodottoId);
+                if (associazioneEsistente)
+                {
+                    return Results.NoContent();
+                }
+
+                var rigaDaCreare = new SviluppaProdotto { ProdottoId = prodottoId, SviluppatoreId = sviluppatoreId };
+                db.SviluppaProdotti.Add(rigaDaCreare);
+                await db.SaveChangesAsync();
+                return Results.NoContent();
             });
 
         app.MapDelete("/sviluppa-prodotto/{sviluppatoreId}/{prodottoId}",
             async (AziendaDbContext db, int sviluppatoreId, int prodottoId) =>
             {
-                Prodotto? prodotto = await db.Prodotti.FindAsync(prodottoId);
-                Sviluppatore? sviluppatore = await db.Sviluppatori.FindAsync(sviluppatoreId);
-                if (sviluppatore != null && prodotto != null)
-                {
-                    //controlla che l'associazione tra sviluppatore e prodotto esista
-                    SviluppaProdotto? rigaInTabella = await db.SviluppaProdotti.
-                    Where(sp => sp.SviluppatoreId == sviluppatoreId && sp.ProdottoId == prodottoId).
-                    FirstOrDefaultAsync();
-                    //l'associazione esiste e va eliminata
-                    if (rigaInTabella != null)
-                    {
-                        db.SviluppaProdotti.Remove(rigaInTabella);
-                        await db.SaveChangesAsync();
-                        return Results.NoContent();
-                    }
-                    else//l'associazione non esiste
-                    {
-                        return Results.NotFound();
-                    }
-                }
-                else //non sono stati trovati lo sviluppatore e/o il prodotto
-                {
-                    return Results.NotFound();
-                }
+                // Per integrità referenziale, se la riga esiste in SviluppaProdotti esistono anche sviluppatore e prodotto.
+                // ExecuteDeleteAsync esegue direttamente la DELETE sul DB in un solo round-trip senza caricare l'entità.
+                int righeEliminate = await db.SviluppaProdotti
+                    .Where(sp => sp.SviluppatoreId == sviluppatoreId && sp.ProdottoId == prodottoId)
+                    .ExecuteDeleteAsync();
+
+                return righeEliminate > 0 ? Results.NoContent() : Results.NotFound();
             });
     }
-
 }
 ```
+
+:memo: **Scelte chiave nelle query LINQ ed EF Core degli endpoint:**
+
+- **`Add` anziché `AddAsync`:** con chiavi generate lato database (`AUTO_INCREMENT` in MariaDB o `IDENTITY` in SQL Server), `Add` registra l'entità solo nella cache in memoria del `ChangeTracker` senza alcun I/O. `AddAsync` va riservato ai rari generatori di valori asincroni che interrogano il DBMS prima del salvataggio (ad es. `HiLo` su SQL Server); l'inserimento effettivo su DB resta comunque asincrono tramite `await db.SaveChangesAsync()`.
+- **`.AsNoTracking()` nelle `GET`:** nelle operazioni di sola lettura non occorre che EF Core tenga traccia delle entità nel `ChangeTracker`, riducendo così l'overhead di memoria e CPU.
+- **`AnyAsync(...)` e query dirette invece di `Include` superflui:** quando si verifica soltanto l'esistenza di una risorsa o si leggono i soli elementi figli, `AnyAsync` ed espressioni con le *navigation property* (ad es. `s.Prodotti.Any(...)`) evitano di caricare inutilmente l'entità padre e le entità ponte.
+- **`ToListAsync()` prima di `RemoveRange(...)`:** passare un `IQueryable` non materializzato a `RemoveRange` provoca una `SELECT` sincrona bloccante durante l'enumerazione; materializzare prima con `await ...ToListAsync()` mantiene l'esecuzione completamente asincrona all'interno dell'unica transazione di `SaveChangesAsync()`.
+- **`ExecuteDeleteAsync()` per eliminare righe singole senza entità collegate:** in `DELETE /sviluppa-prodotto/{sviluppatoreId}/{prodottoId}`, `ExecuteDeleteAsync()` invia direttamente la `DELETE` SQL al DBMS in un solo round-trip senza caricare prima l'entità in memoria.
 
 ### Creazione di account specifici per MySQL/MariaDb
 
