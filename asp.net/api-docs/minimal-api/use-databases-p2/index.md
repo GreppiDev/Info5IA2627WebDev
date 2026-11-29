@@ -12,6 +12,8 @@
     - [Gestione di una associazione "molti a molti"](#gestione-di-una-associazione-molti-a-molti)
       - [Primo modo per gestire la *molti a molti*](#primo-modo-per-gestire-la-molti-a-molti)
       - [Secondo modo per gestire la *molti a molti*](#secondo-modo-per-gestire-la-molti-a-molti)
+      - [Terzo modo: gestione tramite Data Annotations (EF Core 7+)](#terzo-modo-gestione-tramite-data-annotations-ef-core-7)
+      - [Data Annotations vs Fluent API: altri vincoli e casi non coperti dall'esempio](#data-annotations-vs-fluent-api-altri-vincoli-e-casi-non-coperti-dallesempio)
     - [Collegamento dell'applicazione con il DBMS](#collegamento-dellapplicazione-con-il-dbms)
     - [Migration](#migration)
     - [View Model per i dati - DTO](#view-model-per-i-dati---dto)
@@ -457,6 +459,160 @@ modelBuilder.Entity<Sviluppatore>()
         join => join.HasKey(sp => new { sp.SviluppatoreId, sp.ProdottoId })
     );
 ```
+
+#### Terzo modo: gestione tramite Data Annotations (EF Core 7+)
+
+A partire da **EF Core 7** (e quindi anche con EF Core 11 utilizzato in `AziendaAPI`), gran parte della configurazione delle chiavi e dell'integrità referenziale può essere espressa tramite *Data Annotations* direttamente sulla classe di join `SviluppaProdotto`:
+
+- **`[PrimaryKey(nameof(SviluppatoreId), nameof(ProdottoId))]`** (namespace `Microsoft.EntityFrameworkCore`, applicato sulla classe): definisce la chiave primaria composta. Prima di EF Core 7, l'attributo `[Key]` non era sufficiente per chiavi composte ed era obbligatorio usare `HasKey(...)` nella Fluent API.
+- **`[ForeignKey(...)]`** (namespace `System.ComponentModel.DataAnnotations.Schema`): rende esplicite le chiavi esterne, risultando utile soprattutto quando i nomi delle proprietà non seguono le convenzioni di denominazione di EF Core.
+- **`[DeleteBehavior(DeleteBehavior.Restrict)]`** (namespace `Microsoft.EntityFrameworkCore`, introdotto in EF Core 7): imposta il comportamento `ON DELETE RESTRICT`. È importante notare che l'attributo va applicato sulla **proprietà di navigazione** lato dipendente (`Prodotto` e `Sviluppatore` in `SviluppaProdotto`), non sulla proprietà scalare `int` della chiave esterna.
+
+Applicando questi attributi, la classe `SviluppaProdotto` di `AziendaAPI` diventa:
+
+```cs
+//file SviluppaProdotto.cs (variante con Data Annotations - EF Core 7+)
+using System.ComponentModel.DataAnnotations.Schema;
+using Microsoft.EntityFrameworkCore;
+
+namespace AziendaAPI.Model;
+
+[PrimaryKey(nameof(SviluppatoreId), nameof(ProdottoId))]
+public class SviluppaProdotto
+{
+    public int ProdottoId { get; set; }
+
+    [ForeignKey(nameof(ProdottoId))]
+    [DeleteBehavior(DeleteBehavior.Restrict)]
+    public Prodotto Prodotto { get; set; } = null!;
+
+    public int SviluppatoreId { get; set; }
+
+    [ForeignKey(nameof(SviluppatoreId))]
+    [DeleteBehavior(DeleteBehavior.Restrict)]
+    public Sviluppatore Sviluppatore { get; set; } = null!;
+}
+```
+
+:memo: :warning: **Che cosa resta comunque nella Fluent API?** Se nel modello si mantengono le *skip navigation* (`Sviluppatore.Prodotti` e `Prodotto.Sviluppatori`, usate ad esempio nelle query `s.Prodotti.Any(...)`), non esiste alcuna Data Annotation per indicare a EF Core che la classe `SviluppaProdotto` funge da tabella ponte per quelle due collection. Senza `.UsingEntity<SviluppaProdotto>()` in `OnModelCreating`, EF Core creerebbe **una seconda tabella di join implicita** (`ProdottoSviluppatore`) oltre a `SviluppaProdotti`.
+
+Con le annotations già definite su `SviluppaProdotto`, in `OnModelCreating` è quindi sufficiente ridurre la configurazione a quattro righe:
+
+```cs
+modelBuilder.Entity<Sviluppatore>()
+    .HasMany(s => s.Prodotti)
+    .WithMany(p => p.Sviluppatori)
+    .UsingEntity<SviluppaProdotto>();
+```
+
+Se invece si rinunciasse alle *skip navigation* (modellando la relazione molti a molti esclusivamente come due associazioni uno-a-molti verso `SviluppaProdotto`), le sole Data Annotations sarebbero sufficienti e non occorrerebbe configurare la relazione in `OnModelCreating`.
+
+#### Data Annotations vs Fluent API: altri vincoli e casi non coperti dall'esempio
+
+Il modello corrente di `AziendaAPI` non espone tutti i vincoli tipici di un database relazionale. Di seguito sono riassunti i casi più frequenti, con esempi ipotetici coerenti col dominio del progetto:
+
+- **Indici e vincoli `UNIQUE` (anche composti):**
+
+  Un **indice generico (non univoco)** serve a velocizzare le ricerche e gli ordinamenti sulle colonne più interrogate (ad esempio su `Cognome` e `Nome` nella tabella `Sviluppatori`), consentendo comunque valori duplicati. Con le Data Annotations si usa `[Index]` (namespace `Microsoft.EntityFrameworkCore`) sulla classe:
+
+  ```cs
+  // Indice generico (non univoco) per velocizzare ricerche/ordinamenti per cognome e nome
+  [Index(nameof(Cognome), nameof(Nome))]
+  public class Sviluppatore
+  {
+      // ...
+  }
+  ```
+
+  L'equivalente in Fluent API dentro `OnModelCreating` è:
+
+  ```cs
+  modelBuilder.Entity<Sviluppatore>()
+      .HasIndex(s => new { s.Cognome, s.Nome });
+  ```
+
+  Se invece si vuole anche impedire i duplicati (ad esempio evitare che la stessa azienda abbia due prodotti con lo stesso `Nome`), si aggiunge `IsUnique = true` all'attributo `[Index]` sulla classe `Prodotto`:
+
+  ```cs
+  [Index(nameof(AziendaId), nameof(Nome), IsUnique = true)]
+  public class Prodotto
+  {
+      // ...
+  }
+  ```
+
+  L'equivalente in Fluent API dentro `OnModelCreating` è:
+
+  ```cs
+  modelBuilder.Entity<Prodotto>()
+      .HasIndex(p => new { p.AziendaId, p.Nome })
+      .IsUnique();
+  ```
+
+- **Relazioni multiple tra le stesse due entità (`[InverseProperty]`):** se `Prodotto` avesse due chiavi esterne distinte verso `Sviluppatore` (ad esempio `ResponsabileId` e `RevisoreId`), EF Core non saprebbe automaticamente a quale proprietà di navigazione collegare le eventuali collezioni su `Sviluppatore`. In questo caso `[InverseProperty]` (in `System.ComponentModel.DataAnnotations.Schema`) permette di disambiguare le coppie di navigazione direttamente sulle classi del modello:
+
+  ```cs
+  public class Prodotto
+  {
+      public int Id { get; set; }
+      public string Nome { get; set; } = null!;
+
+      public int ResponsabileId { get; set; }
+      [ForeignKey(nameof(ResponsabileId))]
+      public Sviluppatore Responsabile { get; set; } = null!;
+
+      public int? RevisoreId { get; set; }
+      [ForeignKey(nameof(RevisoreId))]
+      public Sviluppatore? Revisore { get; set; }
+  }
+
+  public class Sviluppatore
+  {
+      public int Id { get; set; }
+      public string Nome { get; set; } = null!;
+      public string Cognome { get; set; } = null!;
+
+      [InverseProperty(nameof(Prodotto.Responsabile))]
+      public List<Prodotto> ProdottiComeResponsabile { get; set; } = [];
+
+      [InverseProperty(nameof(Prodotto.Revisore))]
+      public List<Prodotto> ProdottiComeRevisore { get; set; } = [];
+  }
+  ```
+
+  L'equivalente in Fluent API dentro `OnModelCreating` è:
+
+  ```cs
+  modelBuilder.Entity<Prodotto>()
+      .HasOne(p => p.Responsabile)
+      .WithMany(s => s.ProdottiComeResponsabile)
+      .HasForeignKey(p => p.ResponsabileId);
+
+  modelBuilder.Entity<Prodotto>()
+      .HasOne(p => p.Revisore)
+      .WithMany(s => s.ProdottiComeRevisore)
+      .HasForeignKey(p => p.RevisoreId);
+  ```
+
+- **Vincoli `CHECK` lato DBMS (solo Fluent API):** non esistono Data Annotations di mapping per generare un vincolo `CHECK` nel database (le annotations di `System.ComponentModel.DataAnnotations` come `[Range]` validano i dati solo lato applicazione/API, non generano vincoli DDL nelle migration). Ad esempio, se `Prodotto` avesse una proprietà `Prezzo`, il vincolo sul database si configurerebbe esclusivamente via Fluent API:
+
+  ```cs
+  modelBuilder.Entity<Prodotto>()
+      .ToTable(t => t.HasCheckConstraint("CK_Prodotti_Prezzo", "Prezzo >= 0"));
+  ```
+
+- **Vincoli di integrità cross-tabella:** il vincolo di dominio di `AziendaAPI` (*uno sviluppatore può sviluppare solo prodotti appartenenti alla propria azienda*) mette in relazione colonne appartenenti a tabelle diverse (`Prodotti.AziendaId` e `Sviluppatori.AziendaId`). Non è esprimibile né tramite Data Annotations né con un semplice `HasCheckConstraint` su una singola tabella; viene quindi garantito nella logica applicativa degli endpoint (o, lato DBMS, mediante trigger o chiavi esterne composte).
+
+| Caratteristica / Vincolo | Data Annotations | Fluent API (`OnModelCreating`) |
+|---|---|---|
+| **Chiave primaria composta** | Sì, da EF Core 7 (`[PrimaryKey]`) | Sì (`HasKey(...)`) |
+| **Chiavi esterne e navigazioni multiple** | Sì (`[ForeignKey]`, `[InverseProperty]`) | Sì (`HasOne`/`WithMany`/`HasForeignKey`) |
+| **`DeleteBehavior` (`ON DELETE`)** | Sì, da EF Core 7 (`[DeleteBehavior]` sulla navigation) | Sì (`OnDelete(...)`) |
+| **Indici e vincoli `UNIQUE`** | Sì (`[Index(..., IsUnique = true)]`) | Sì (`HasIndex(...).IsUnique()`) |
+| **Join entity esplicita con *skip navigation*** | No | Sì (`HasMany().WithMany().UsingEntity<T>()`) |
+| **Vincoli `CHECK` lato DBMS** | No (`[Range]` valida solo lato app) | Sì (`ToTable(t => t.HasCheckConstraint(...))`) |
+| **Accoppiamento del modello a EF Core** | Le classi `Model` dipendono da `Microsoft.EntityFrameworkCore` (`[PrimaryKey]`, `[DeleteBehavior]`, `[Index]`) | Le classi `Model` restano *POCO* pure, indipendenti dall'ORM |
+| **Precedenza in caso di conflitto** | Minore | **Prevale sempre sulle Data Annotations** |
 
 ### Collegamento dell'applicazione con il DBMS
 
