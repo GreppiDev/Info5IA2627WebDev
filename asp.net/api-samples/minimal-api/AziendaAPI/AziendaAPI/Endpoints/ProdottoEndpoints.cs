@@ -76,7 +76,7 @@ public static class ProdottoEndpoints
             }
 
             // Elimina prima le righe in SviluppaProdotti:
-            // necessario perché è stata configurata l'opzione .OnDelete(DeleteBehavior.Restrict) sulla chiave esterna verso Prodotto.
+            // necessario perché è stato configurato [DeleteBehavior(DeleteBehavior.Restrict)] sulla navigation property verso Prodotto.
             // Si materializza la query con ToListAsync() prima di RemoveRange per evitare una SELECT sincrona bloccante.
             var righeDaEliminareInSviluppaProdotti = await db.SviluppaProdotti
                 .Where(sp => sp.ProdottoId == id)

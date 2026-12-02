@@ -13,29 +13,14 @@ public class AziendaDbContext(DbContextOptions<AziendaDbContext> options) : DbCo
 	protected override void OnModelCreating(ModelBuilder modelBuilder)
 	{
 
-		//se non si utilizzano le convenzioni di denominazione di EF Core
-		//è necessario definire le chiavi esterne. In questo esempio la 
-		//definizione delle chiavi esterne è fatta mediante due lambda 
-		//expressions all'interno del metodo UsingEntity
+		// Avendo definito le skip navigation (Sviluppatore.Prodotti e Prodotto.Sviluppatori),
+		// indichiamo a EF Core che la relazione molti a molti passa per SviluppaProdotto.
+		// Chiave primaria composta e DeleteBehavior.Restrict sono già configurati
+		// tramite Data Annotations direttamente nella classe SviluppaProdotto.
 		modelBuilder.Entity<Sviluppatore>()
 			.HasMany(s => s.Prodotti)
 			.WithMany(p => p.Sviluppatori)
-			.UsingEntity<SviluppaProdotto>(
-				//prima lambda expression per definire la chiave esterna su Prodotti
-				left => left
-					.HasOne(sp => sp.Prodotto)
-					.WithMany(p => p.SviluppaProdotti)
-					.OnDelete(DeleteBehavior.Restrict)
-					.HasForeignKey(sp => sp.ProdottoId),
-				//seconda lambda expression per definire la chiave esterna su Sviluppatori
-				right => right
-					.HasOne(sp => sp.Sviluppatore)
-					.WithMany(s => s.SviluppaProdotti)
-					.OnDelete(DeleteBehavior.Restrict)
-					.HasForeignKey(sp => sp.SviluppatoreId),
-				//terza lambda expression per definire la chiave primaria
-				join => join.HasKey(sp => new { sp.SviluppatoreId, sp.ProdottoId })
-			);
+			.UsingEntity<SviluppaProdotto>();
 
 		modelBuilder.Entity<Azienda>().HasData(
 			new() { Id = 1, Nome = "Microsoft", Indirizzo = "One Microsoft Way, Redmond, WA 98052, Stati Uniti" },

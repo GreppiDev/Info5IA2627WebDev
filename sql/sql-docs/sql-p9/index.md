@@ -3,6 +3,7 @@
 - [Argomenti avanzati: Transactions, User Defined Domains, User Defined Variables, Prepared Statements, Triggers, Stored Routines, Cursori](#argomenti-avanzati-transactions-user-defined-domains-user-defined-variables-prepared-statements-triggers-stored-routines-cursori)
   - [Argomenti avanzati di MySQL/MariaDB](#argomenti-avanzati-di-mysqlmariadb)
     - [Transazioni e Controllo della Concorrenza (ACID)](#transazioni-e-controllo-della-concorrenza-acid)
+      - [Letture Bloccanti (Locking Reads): `FOR UPDATE`, `LOCK IN SHARE MODE`, `NOWAIT` e `SKIP LOCKED`](#letture-bloccanti-locking-reads-for-update-lock-in-share-mode-nowait-e-skip-locked)
     - [Table Locking](#table-locking)
     - [Integrità dei Dati: Domini (Standard SQL), Vincoli CHECK, Enum](#integrità-dei-dati-domini-standard-sql-vincoli-check-enum)
     - [Gestione dello Stato: Variabili Utente, di Sistema e Locali, Temporary Tables](#gestione-dello-stato-variabili-utente-di-sistema-e-locali-temporary-tables)
@@ -86,11 +87,99 @@ UPDATE ...;      -- Operazione 2 (potrebbe fallire)
 COMMIT; -- Conferma l'Operazione 1 (e altre successive al savepoint, se presenti)
 ```
 
+#### Letture Bloccanti (Locking Reads): `FOR UPDATE`, `LOCK IN SHARE MODE`, `NOWAIT` e `SKIP LOCKED`
+
+In **InnoDB**, con il livello di isolamento predefinito (`REPEATABLE READ`), una normale istruzione `SELECT` esegue una **lettura consistente non bloccante** basata su snapshot MVCC (*Multi-Version Concurrency Control*) e **non acquisisce alcun lock sulle righe lette**. Questa caratteristica garantisce prestazioni elevate in lettura, ma espone al rischio di **Lost Update** nelle sequenze *leggi → verifica → aggiorna* (*read-modify-write*): due transazioni concorrenti possono infatti leggere lo stesso valore iniziale ed eseguire entrambe la propria modifica, portando la seconda a sovrascrivere la prima.
+
+Per prevenire questo problema quando occorre leggere un dato sapendo che verrà subito verificato o aggiornato, MariaDB e MySQL mettono a disposizione le **Locking Reads** (*letture bloccanti*), da eseguire all'interno di una transazione attiva (`START TRANSACTION` oppure con `autocommit = 0`). Tutti i lock acquisiti vengono rilasciati automaticamente al termine della transazione (`COMMIT` o `ROLLBACK`).
+
+- **`SELECT ... FOR UPDATE`** (lock esclusivo, *X-lock*): blocca le righe selezionate (e i relativi record di indice) impedendo ad altre transazioni di modificarle o di acquisirle a loro volta con `FOR UPDATE` o `LOCK IN SHARE MODE` fino al `COMMIT`/`ROLLBACK`. Le normali `SELECT` non bloccanti di altre sessioni continuano comunque a leggere lo snapshot MVCC senza attendere.
+- **`SELECT ... LOCK IN SHARE MODE`** (lock condiviso, *S-lock*): consente ad altre sessioni di leggere le stesse righe in modalità condivisa (`LOCK IN SHARE MODE`), ma impedisce a qualsiasi altra transazione di modificarle (`UPDATE`/`DELETE`) o di acquisire `FOR UPDATE` fino al rilascio dei lock condivisi.
+  - *Nota di compatibilità:* `LOCK IN SHARE MODE` è supportato sia da MariaDB sia da MySQL; a partire da MySQL 8.0 è disponibile anche la sintassi standard SQL `FOR SHARE`, mentre in MariaDB (10.x/11.x/12.x) occorre usare `LOCK IN SHARE MODE`.
+  - *Attenzione ai deadlock:* se due sessioni acquisiscono entrambe un lock condiviso sulla stessa riga e poi tentano entrambe di eseguire un `UPDATE`, si verifica un **deadlock** (poiché ciascuna attende che l'altra rilasci lo *S-lock* per ottenere l'*X-lock*); quando si intende modificare la riga letta, si deve sempre usare `FOR UPDATE`.
+- **`NOWAIT` e `WAIT n`:**
+  - `FOR UPDATE NOWAIT` (disponibile da MariaDB 10.3 e MySQL 8.0): se almeno una riga richiesta è già bloccata da un'altra transazione, la query **non attende** e fallisce immediatamente con un errore, permettendo al backend di rispondere subito con `409 Conflict` o di gestire un retry.
+  - `FOR UPDATE WAIT n` (specifico di MariaDB): attende al massimo `n` secondi prima di restituire errore se il lock non diventa disponibile.
+- **`SKIP LOCKED`:**
+  - `FOR UPDATE SKIP LOCKED` (disponibile da MariaDB 10.6 e MySQL 8.0): invece di attendere o fallire sulle righe già bloccate da altre transazioni, **le salta** e restituisce/blocca soltanto le prime righe libere. È ideale per code di elaborazione gestite da più worker paralleli.
+
+**Esempio 1 — Addebito/trasferimento fondi con `SELECT ... FOR UPDATE`:**
+
+```sql
+-- Sessione A: trasferimento di 100 EUR dal conto 1 al conto 2
+START TRANSACTION;
+
+-- Blocca in ordine crescente di id per prevenire deadlock con altri trasferimenti incrociati
+SELECT id, saldo
+FROM Conti
+WHERE id IN (1, 2)
+ORDER BY id
+FOR UPDATE;
+
+-- Nel frattempo, un'eventuale Sessione B che esegue SELECT ... FOR UPDATE sul conto 1
+-- resta in attesa finché la Sessione A non esegue COMMIT o ROLLBACK.
+UPDATE Conti SET saldo = saldo - 100.00 WHERE id = 1 AND saldo >= 100.00;
+UPDATE Conti SET saldo = saldo + 100.00 WHERE id = 2;
+
+COMMIT; -- Rilascia i lock esclusivi sui conti 1 e 2
+```
+
+**Esempio 2 — Verifica di esistenza senza modifica con `SELECT ... LOCK IN SHARE MODE`:**
+
+```sql
+-- Sessione A: inserisce un dettaglio d'ordine assicurandosi che l'ordine 42 resti aperto fino al COMMIT
+START TRANSACTION;
+
+SELECT id, stato
+FROM Ordini
+WHERE id = 42
+LOCK IN SHARE MODE; -- Altre sessioni possono leggerlo in share mode, ma nessuna può chiuderlo o eliminarlo ora
+
+INSERT INTO DettagliOrdine (ordine_id, prodotto_id, quantita)
+VALUES (42, 10, 2);
+
+COMMIT;
+```
+
+**Esempio 3 — Prenotazione immediata con `NOWAIT` e coda worker con `SKIP LOCKED`:**
+
+```sql
+-- Caso A: tentativo di acquisizione immediata di un posto senza restare in coda sul lock
+START TRANSACTION;
+
+SELECT id, stato
+FROM PostiSpettacolo
+WHERE show_id = 15 AND posto_id = 8
+FOR UPDATE NOWAIT; -- Fallisce subito con errore se un'altra transazione sta già bloccando la riga
+
+-- ... controllo applicativo/aggiornamento ...
+COMMIT;
+
+-- Caso B: worker paralleli che prelevano un job pendente ciascuno senza contendersi le stesse righe
+START TRANSACTION;
+
+SELECT id, payload
+FROM CodaLavori
+WHERE stato = 'PENDING'
+ORDER BY id
+LIMIT 1
+FOR UPDATE SKIP LOCKED; -- Ogni worker riceve una riga libera distinta
+
+-- Elaborazione e aggiornamento dello stato a 'PROCESSING'
+COMMIT;
+```
+
+**Avvertenze pratiche sull'uso delle Locking Reads:**
+
+- **Ruolo fondamentale degli indici:** InnoDB applica i lock sulle voci degli indici attraversati dalla query. Se la clausola `WHERE` non utilizza alcun indice, il motore esegue una scansione completa della tabella (*full table scan*) e **blocca tutte le righe della tabella**, riducendo drasticamente la concorrenza.
+- **Equivalenti in Microsoft SQL Server:** in T-SQL non esiste la clausola `FOR UPDATE` sulle normali `SELECT`; lo stesso comportamento si ottiene con i *table hint*: `WITH (UPDLOCK, ROWLOCK)` (equivalente a `FOR UPDATE`), `WITH (UPDLOCK, ROWLOCK, NOWAIT)` (equivalente a `FOR UPDATE NOWAIT`) e `WITH (UPDLOCK, ROWLOCK, READPAST)` (equivalente a `FOR UPDATE SKIP LOCKED`).
+
 * **Importanza Architetturale e per Backend:**
 
 Le transazioni sono un pilastro fondamentale per qualsiasi applicazione che gestisca dati critici. Nel backend, operazioni complesse come registrare un ordine (verifica disponibilità, aggiorna magazzino, inserisci ordine, processa pagamento), trasferire fondi, o gestire prenotazioni coinvolgono modifiche a più tabelle che devono avvenire in modo atomico. Un errore in una qualsiasi di queste fasi senza una transazione lascerebbe i dati in uno stato inconsistente (es. prodotto scalato dal magazzino ma ordine non registrato). L'uso corretto delle transazioni garantisce l'integrità logica del dominio applicativo riflessa nel database.
 
 * **Ulteriori approfondimenti e risorse online**
+    - [Gestione delle Transazioni nel Progetto `AziendaAPI` con EF Core (MariaDB e SQL Server)](../../../asp.net/api-docs/minimal-api/use-databases-p2-2/index.md)
     - [ACID: Concurrency Control with Transactions - MariaDB Knowledge Base](https://mariadb.com/kb/en/acid-concurrency-control-with-transactions/)
     - [Transactions - MariaDB Knowledge Base](https://mariadb.com/kb/en/transactions/)
     - [Transactional and Locking Statements - MySQL Manual](https://dev.mysql.com/doc/refman/9.2/en/sql-transactional-statements.html)

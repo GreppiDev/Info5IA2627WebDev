@@ -1,0 +1,69 @@
+@AziendaAPI_HostAddress = http://localhost:5210
+
+### 1. Elenco aziende
+GET {{AziendaAPI_HostAddress}}/aziende
+Accept: application/json
+
+### 2. Creazione azienda completa (transazione multi-step con commit)
+POST {{AziendaAPI_HostAddress}}/aziende/completa
+Content-Type: application/json
+
+{
+  "nome": "Acme Software S.r.l.",
+  "indirizzo": "Via Roma 10, Milano",
+  "prodotti": [
+    { "nome": "Acme Cloud", "descrizione": "Piattaforma cloud gestionale" },
+    { "nome": "Acme Mobile", "descrizione": "App mobile aziendale" }
+  ],
+  "sviluppatori": [
+    { "nome": "Luca", "cognome": "Neri" },
+    { "nome": "Sara", "cognome": "Conti" }
+  ],
+  "associaTuttiGliSviluppatoriAiProdotti": true
+}
+
+### 3. Creazione azienda completa con errore su un prodotto (dimostra il rollback completo: nessuna azienda orfana)
+POST {{AziendaAPI_HostAddress}}/aziende/completa
+Content-Type: application/json
+
+{
+  "nome": "Azienda Rollback Test",
+  "indirizzo": "Via Torino 5, Roma",
+  "prodotti": [
+    { "nome": null, "descrizione": "Nome nullo che viola NOT NULL su DB" }
+  ],
+  "sviluppatori": [
+    { "nome": "Marco", "cognome": "Gialli" }
+  ],
+  "associaTuttiGliSviluppatoriAiProdotti": false
+}
+
+### 4. Assegnazione batch con savepoint (atomico = false: i duplicati o gli id non validi vengono saltati)
+POST {{AziendaAPI_HostAddress}}/prodotti/2/assegna-sviluppatori
+Content-Type: application/json
+
+{
+  "sviluppatoreIds": [1, 2, 3, 999],
+  "atomico": false
+}
+
+### 5. Assegnazione batch atomica (atomico = true: un errore su uno sviluppatore annulla tutto)
+POST {{AziendaAPI_HostAddress}}/prodotti/2/assegna-sviluppatori
+Content-Type: application/json
+
+{
+  "sviluppatoreIds": [1, 3],
+  "atomico": true
+}
+
+### 6. Trasferimento massivo prodotti e sviluppatori tra aziende (con eliminazione origine opzionale)
+POST {{AziendaAPI_HostAddress}}/aziende/1/trasferisci-a/3?eliminaOrigine=false
+
+### 7. Associazione singola protetta da IsolationLevel.RepeatableRead
+POST {{AziendaAPI_HostAddress}}/sviluppa-prodotto/2/2
+
+### 8. Eliminazione atomica di un prodotto (rimuove prima SviluppaProdotti nella stessa transazione)
+DELETE {{AziendaAPI_HostAddress}}/prodotti/1
+
+### 9. Eliminazione atomica di un'azienda
+DELETE {{AziendaAPI_HostAddress}}/aziende/2

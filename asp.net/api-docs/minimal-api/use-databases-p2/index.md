@@ -10,9 +10,8 @@
     - [Richiami di teoria per il Data Model con EF Core](#richiami-di-teoria-per-il-data-model-con-ef-core)
   - [Il Data Model del progetto](#il-data-model-del-progetto)
     - [Gestione di una associazione "molti a molti"](#gestione-di-una-associazione-molti-a-molti)
-      - [Primo modo per gestire la *molti a molti*](#primo-modo-per-gestire-la-molti-a-molti)
-      - [Secondo modo per gestire la *molti a molti*](#secondo-modo-per-gestire-la-molti-a-molti)
-      - [Terzo modo: gestione tramite Data Annotations (EF Core 7+)](#terzo-modo-gestione-tramite-data-annotations-ef-core-7)
+      - [Approccio consigliato: convenzioni EF Core e Data Annotations (EF Core 7+)](#approccio-consigliato-convenzioni-ef-core-e-data-annotations-ef-core-7)
+      - [Seconda opzione: configurazione tramite Fluent API](#seconda-opzione-configurazione-tramite-fluent-api)
       - [Data Annotations vs Fluent API: altri vincoli e casi non coperti dall'esempio](#data-annotations-vs-fluent-api-altri-vincoli-e-casi-non-coperti-dallesempio)
     - [Collegamento dell'applicazione con il DBMS](#collegamento-dellapplicazione-con-il-dbms)
     - [Migration](#migration)
@@ -263,6 +262,7 @@ namespace AziendaAPI.Model;
 
 public class Sviluppatore
 {
+	// [Key] serve solo quando la chiave primaria è su un solo campo e non rispetta le convenzioni standard di EF Core (Id oppure NomeClasseId)
 	public int Id { get; set; }
 	public int AziendaId { get; set; }
 	public Azienda Azienda { get; set; } = null!;
@@ -281,13 +281,22 @@ public class Sviluppatore
 
 ```cs
 //file SviluppaProdotto.cs
+using Microsoft.EntityFrameworkCore;
+
 namespace AziendaAPI.Model;
 
+[PrimaryKey(nameof(SviluppatoreId), nameof(ProdottoId))]
 public class SviluppaProdotto
 {
     public int ProdottoId { get; set; }
+
+    // Modifica il vincolo di integrità referenziale da Cascade (default) a Restrict
+    [DeleteBehavior(DeleteBehavior.Restrict)]
     public Prodotto Prodotto { get; set; } = null!;
+
     public int SviluppatoreId { get; set; }
+
+    [DeleteBehavior(DeleteBehavior.Restrict)]
     public Sviluppatore Sviluppatore { get; set; } = null!;
 }
 ```
@@ -309,29 +318,14 @@ public class AziendaDbContext(DbContextOptions<AziendaDbContext> options) : DbCo
 	public DbSet<SviluppaProdotto> SviluppaProdotti { get; set; } = null!;
 	protected override void OnModelCreating(ModelBuilder modelBuilder)
 	{
-    
-		//se non si utilizzano le convenzioni di denominazione di EF Core è necessario definire le chiavi esterne. 
-		//In questo esempio la definizione delle chiavi esterne è fatta mediante due lambda 
-        //expressions all'interno del metodo UsingEntity
-			modelBuilder.Entity<Sviluppatore>()
-				.HasMany(s => s.Prodotti)
-				.WithMany(p => p.Sviluppatori)
-				.UsingEntity<SviluppaProdotto>(
-					//prima lambda expression per definire la chiave esterna su Prodotti
-					left => left
-						.HasOne(sp => sp.Prodotto)
-						.WithMany(p => p.SviluppaProdotti)
-						.OnDelete(DeleteBehavior.Restrict)
-						.HasForeignKey(sp => sp.ProdottoId),
-					//seconda lambda expression per definire la chiave esterna su Sviluppatori
-					right => right
-						.HasOne(sp => sp.Sviluppatore)
-						.WithMany(s => s.SviluppaProdotti)
-						.OnDelete(DeleteBehavior.Restrict)
-						.HasForeignKey(sp => sp.SviluppatoreId),
-					//terza lambda expression per definire la chiave primaria
-					join => join.HasKey(sp => new { sp.SviluppatoreId, sp.ProdottoId })
-				);
+		// Avendo definito le skip navigation (Sviluppatore.Prodotti e Prodotto.Sviluppatori),
+		// indichiamo a EF Core che la relazione molti a molti passa per SviluppaProdotto.
+		// Chiave primaria composta e DeleteBehavior.Restrict sono già configurati
+		// tramite Data Annotations direttamente nella classe SviluppaProdotto.
+		modelBuilder.Entity<Sviluppatore>()
+			.HasMany(s => s.Prodotti)
+			.WithMany(p => p.Sviluppatori)
+			.UsingEntity<SviluppaProdotto>();
 		
 		modelBuilder.Entity<Azienda>().HasData(
 			new() { Id = 1, Nome = "Microsoft", Indirizzo = "One Microsoft Way, Redmond, WA 98052, Stati Uniti" },
@@ -360,62 +354,40 @@ public class AziendaDbContext(DbContextOptions<AziendaDbContext> options) : DbCo
 
 ### Gestione di una associazione "molti a molti"
 
-I modi per gestire una associazione *"molti a molti"* con EF Core sono molteplici e dipendono anche dal tipo di proprietà di navigazione che sono state inserite nel modello dei dati. Di seguito si riporta una casistica che parte dal presupposto di mappare sempre la tabella di collegamento su un'entità cosiddetta *denominata*, ossia su una classe del modello dei dati.
+I modi per gestire un'associazione *"molti a molti"* con EF Core sono diversi e dipendono sia dalle proprietà di navigazione inserite nel modello, sia da dove si sceglie di configurare chiavi e vincoli. Negli esempi di questo corso partiamo dal presupposto di mappare sempre la tabella di collegamento su una classe esplicita del modello (`SviluppaProdotto`).
 
-Supponendo di prendere come esempio l'associazione `SviluppaProdotti` tra `Sviluppatore` e `Prodotto` e assumendo di aver creato su entrambe le entità collegate, sia le collection properties verso `SviluppaProdotto`, che le skip navigation properties verso l'entità collegata (ad esempio una collection di `Prodotto` nella classe `Sviluppatore` e una collection di `Sviluppatore` nella classe `Prodotto`), valgono le seguenti considerazioni:
+Prendendo come riferimento l'associazione `SviluppaProdotti` tra `Sviluppatore` e `Prodotto` (con le *collection property* verso `SviluppaProdotto` e le *skip navigation property* `Prodotti` / `Sviluppatori`), l'approccio più semplice ed efficace è basato sulle **convenzioni di EF Core** unite alle **Data Annotations**.
 
-#### Primo modo per gestire la *molti a molti*
+#### Approccio consigliato: convenzioni EF Core e Data Annotations (EF Core 7+)
 
-Questo modo di configurare l'associazione "molti a molti" può essere applicato quando si utilizzano le convenzioni di default di EF Core per denominare le chiavi primarie e le chiavi esterne delle entità ([*Conventions for relationship discovery*](https://learn.microsoft.com/en-us/ef/core/modeling/relationships/conventions)).
+A partire da **EF Core 7** (e quindi anche con EF Core 11 usato in `AziendaAPI`), gran parte della configurazione di chiavi primarie, chiavi esterne e integrità referenziale può essere dichiarata direttamente sulle classi del modello, riducendo al minimo il codice in `OnModelCreating`:
+
+1. **Chiavi primarie singole e chiavi esterne tramite convenzioni:** seguendo le convenzioni standard di denominazione di EF Core ([*Conventions for relationship discovery*](https://learn.microsoft.com/en-us/ef/core/modeling/relationships/conventions)), una proprietà chiamata `Id` (o `NomeEntitaId`) diventa automaticamente chiave primaria (`[Key]` serve solo se si usa un nome diverso da queste convenzioni), mentre una coppia come `AziendaId` + proprietà di navigazione `Azienda` viene riconosciuta automaticamente come chiave esterna (`[ForeignKey(...)]` serve solo in assenza di convenzioni).
+2. **Chiave primaria composta con `[PrimaryKey]`:** sulla classe ponte `SviluppaProdotto`, l'attributo `[PrimaryKey(nameof(SviluppatoreId), nameof(ProdottoId))]` (namespace `Microsoft.EntityFrameworkCore`) definisce la chiave primaria composta senza dover scrivere `HasKey(...)` nella Fluent API.
+3. **Vincoli di cancellazione con `[DeleteBehavior]`:** l'attributo `[DeleteBehavior(DeleteBehavior.Restrict)]` (namespace `Microsoft.EntityFrameworkCore`) si applica alla **proprietà di navigazione** lato dipendente (`Prodotto` e `Sviluppatore` dentro `SviluppaProdotto`, non alla proprietà `int` della chiave esterna) e imposta `ON DELETE RESTRICT`.
+4. **Collegamento delle *skip navigation* in `OnModelCreating`:** poiché nel modello sono presenti le *skip navigation* (`Sviluppatore.Prodotti` e `Prodotto.Sviluppatori`, comode ad esempio nelle query `s.Prodotti.Any(...)`), non esiste una Data Annotation che indichi a EF Core quale classe funge da tabella ponte per quelle due collection. Senza `.UsingEntity<SviluppaProdotto>()`, EF Core creerebbe **una seconda tabella di join implicita** (`ProdottoSviluppatore`) oltre a `SviluppaProdotti`.
+
+Con le annotazioni già dichiarate su `SviluppaProdotto`, in `AziendaDbContext.OnModelCreating` restano quindi **solo quattro righe essenziali**:
 
 ```cs
-//codice da inserire nel metodo OnModelCreating
-
-// si definisce la chiave primaria composta da SviluppatoreId e ProdottoId
-// e si definiscono le chiavi esterne su Sviluppatore e Prodotto
-//per la gestione della molti a molti "SviluppaProdotto"
-modelBuilder.Entity<SviluppaProdotto>()
-  .HasKey(sp => new { sp.SviluppatoreId, sp.ProdottoId });//definizione di chiave primaria
-
-//avendo definito le skip navigation property tra Sviluppatore e Prodotto
-//occorre istruire EF Core su come gestire la relazione molti a molti
-//in questo caso si dice la tabella di collegamento è SviluppaProdotto
+// Nel metodo OnModelCreating di AziendaDbContext
 modelBuilder.Entity<Sviluppatore>()
-.HasMany(s => s.Prodotti)
-.WithMany(p => p.Sviluppatori)
-.UsingEntity<SviluppaProdotto>();
+    .HasMany(s => s.Prodotti)
+    .WithMany(p => p.Sviluppatori)
+    .UsingEntity<SviluppaProdotto>();
 ```
 
-Nel caso che si debba configurare qualche opzione differente dalle impostazioni di default di EF Core, occorre scrivere altro codice nel metodo `OnModelCreating`. Ad esempio, nel caso in cui si debba stabilire l'opzione `ON DELETE RESTRICT` sulle chiavi esterne, occorre aggiungere anche il codice seguente:
+:memo: **Nota:** se si rinunciasse alle *skip navigation* (modellando la relazione molti a molti esclusivamente come due associazioni uno-a-molti verso `SviluppaProdotto`), le sole Data Annotations su `SviluppaProdotto` sarebbero sufficienti e non occorrerebbe configurare la relazione in `OnModelCreating`.
 
-```cs
-//codice da inserire nel metodo OnModelCreating
+:memo: :warning: :fire: **Perché si usa `[DeleteBehavior(DeleteBehavior.Restrict)]`:** il vincolo `Restrict` non è sempre necessario perché, per impostazione predefinita, EF Core applica la regola del **"cascade delete"** quando la chiave esterna non è nullable (relazione obbligatoria) e la regola del **"set null"** quando la chiave esterna è nullable (relazione opzionale).
 
-//definizione esplicita della chiave esterna su Sviluppatore
-modelBuilder.Entity<SviluppaProdotto>()
-  .HasOne(sp => sp.Sviluppatore)
-  .WithMany(s => s.SviluppaProdotti)
-  //https://learn.microsoft.com/en-us/ef/core/saving/cascade-delete
-  .OnDelete(DeleteBehavior.Restrict)
-  .HasForeignKey(s => s.SviluppatoreId);//definizione di chiave esterna
+Nel modello di `AziendaAPI` tutte le chiavi esterne sono obbligatorie e formano un percorso chiuso tra le tabelle (`Aziende` -> `Prodotti` -> `SviluppaProdotti` e `Aziende` -> `Sviluppatori` -> `SviluppaProdotti`, come visibile nel diagramma E/R). Quando si crea il database su **SQL Server**, questa configurazione genera l'errore *"cycles or multiple cascade paths. Specify ON DELETE NO ACTION or ON UPDATE NO ACTION or modify other FOREIGN KEY constraints"*. Impostando `[DeleteBehavior(DeleteBehavior.Restrict)]` su entrambe le navigation properties di `SviluppaProdotto`, il modello funziona in modo uniforme sia con MySQL/MariaDB sia con SQL Server.
 
-//definizione esplicita di chiave esterna su Prodotto
-modelBuilder.Entity<SviluppaProdotto>()
-    .HasOne(sp => sp.Prodotto)
-    .WithMany(c => c.SviluppaProdotti)
-    .OnDelete(DeleteBehavior.Restrict)
-    .HasForeignKey(bc => bc.ProdottoId);//definizione di chiave esterna
-```
-
-:memo: :warning: :fire: **Osservazione importante**: Il vincolo `.OnDelete(DeleteBehavior.Restrict)` non è sempre necessario perché per impostazione predefinita EF Core applica la regola del **"cascade delete"** in tutti i casi in cui la chiave esterna non può assumere il valore nullo, perché la relazione "uno a molti" è obbligatoria; EF Core applica la regola del **"set null"** in tutti i casi in cui la chiave esterna può assumere il valore nullo perché la relazione "uno a molti" è opzionale.
-
-Nel caso del modello di `AziendaApi` tutte le chiavi esterne sono state scritte come obbligatorie e poiché c'è un loop tra le tabelle (si osservi il diagramma E/R per rendersene conto) quando si effettua la creazione del database con SQL Server si otterrebbe un messaggio d'errore che indica un messaggio del tipo "*cycles or multiple cascade paths.* *Specify ON DELETE NO ACTION or ON UPDATE NO ACTION or modify other FOREIGN KEY constraints*". Per evitare questo errore che si verifica con SQL Server e che non si verifica con MySQL/MariaDB, è stata aggiunta la clausola che impone il `DeleteBehavior.Restrict`.
-
-Cosa vuol dire `DeleteBehavior.Restrict` in concreto? Nella [documentazione Microsoft](https://learn.microsoft.com/en-us/ef/core/saving/cascade-delete) viene riportato che:
+Cosa implica `DeleteBehavior.Restrict` in concreto? Nella [documentazione Microsoft](https://learn.microsoft.com/en-us/ef/core/saving/cascade-delete) viene riportato che:
 
 *For entities being tracked by the context, the values of foreign key properties in dependent entities are set to null when the related principal is deleted.*
 
-*This helps keep the graph of entities in a consistent state while they are being tracked, such that a fully consistent graph can then be written to the database. If a property cannot be set to null because it is not a nullable type, then an exception will be thrown when SaveChanges()is called.*
+*This helps keep the graph of entities in a consistent state while they are being tracked, such that a fully consistent graph can then be written to the database. If a property cannot be set to null because it is not a nullable type, then an exception will be thrown when SaveChanges() is called.*
 
 *Entity Framework Core (EF Core) represents relationships using foreign keys. An entity with a foreign key is the child or dependent entity in the relationship. This entity's foreign key value must match the primary key value (or an alternate key value) of the related principal/parent entity.*
 
@@ -430,82 +402,62 @@ Cosa vuol dire `DeleteBehavior.Restrict` in concreto? Nella [documentazione Micr
 
 *The [second option](https://learn.microsoft.com/en-us/ef/core/saving/cascade-delete#when-cascading-behaviors-happen) is valid for any kind of relationship and is known as "cascade delete".*
 
-Con il vincolo imposto sulla "molti a molti" `SviluppaProdotto` bisogna prestare attenzione quando si vuole eliminare un elemento che è collegato a qualche riga della tabella `SviluppaProdotto`. Infatti, ad esempio, se si volesse eliminare uno sviluppatore di cui sono presenti dei prodotti nel database, si dovrebbe prima eliminare tutte le righe nella tabella `SviluppaProdotto` che puntano allo sviluppatore che si vuole eliminare e poi si potrebbe procedere all'eliminazione dello sviluppatore. Allo stesso modo, se si volesse eliminare un prodotto per cui ci sono righe collegate in `SviluppaProdotto` bisognerebbe prima eliminare tali righe in `SviluppaProdotto` e poi si potrebbe procedere all'eliminazione del prodotto. Lo stesso accorgimento vale anche quando si elimina un'`Azienda` i cui prodotti o sviluppatori compaiono in `SviluppaProdotto`: poiché la cancellazione a cascata dell'azienda propagherebbe l'eliminazione verso `Prodotti` e `Sviluppatori`, il vincolo `DeleteBehavior.Restrict` su `SviluppaProdotto` bloccherebbe comunque l'operazione se prima non venissero rimosse le relative associazioni.
+Con `[DeleteBehavior(DeleteBehavior.Restrict)]` sulla tabella `SviluppaProdotti` occorre quindi prestare attenzione nelle operazioni `DELETE`: prima di eliminare uno `Sviluppatore`, un `Prodotto` o un'`Azienda` (la cui cancellazione a cascata propagherebbe l'eliminazione verso `Prodotti` e `Sviluppatori`), l'applicazione deve rimuovere esplicitamente le eventuali righe collegate presenti in `SviluppaProdotti`.
 
-#### Secondo modo per gestire la *molti a molti*
+#### Seconda opzione: configurazione tramite Fluent API
 
-**Nel caso in cui non siano state utilizzate le convenzioni di default per denominare le chiavi primarie e le chiavi esterne, occorre istruire EF Core, tramite il codice da inserire nel metodo `OnModelCreating`**. Ad esempio, nel caso del progetto `AziendaAPI`, un modo alternativo di definire l'associazione "molti a molti" tra `Sviluppatore` e `Prodotto` è il seguente:
+In alternativa alle Data Annotations, è possibile lasciare la classe `SviluppaProdotto` priva di attributi EF Core (mantenendo così le entità *POCO* pure, indipendenti dal pacchetto `Microsoft.EntityFrameworkCore`) e spostare chiave primaria composta e comportamento `ON DELETE RESTRICT` nel metodo `OnModelCreating` di `AziendaDbContext` tramite la **Fluent API**.
+
+Se si rispettano le convenzioni di denominazione di EF Core per le chiavi esterne, si possono configurare separatamente chiave primaria, tabella ponte e `OnDelete`:
 
 ```cs
-//se invece non si utilizzano le convenzioni di denominazione di EF Core
-//è necessario definire le chiavi esterne
+// Codice alternativo da inserire in OnModelCreating (al posto delle Data Annotations su SviluppaProdotto)
+
+// 1. Definizione della chiave primaria composta
+modelBuilder.Entity<SviluppaProdotto>()
+    .HasKey(sp => new { sp.SviluppatoreId, sp.ProdottoId });
+
+// 2. Collegamento delle skip navigation alla join entity SviluppaProdotto
+modelBuilder.Entity<Sviluppatore>()
+    .HasMany(s => s.Prodotti)
+    .WithMany(p => p.Sviluppatori)
+    .UsingEntity<SviluppaProdotto>();
+
+// 3. Configurazione esplicita di ON DELETE RESTRICT sulle due chiavi esterne
+modelBuilder.Entity<SviluppaProdotto>()
+    .HasOne(sp => sp.Sviluppatore)
+    .WithMany(s => s.SviluppaProdotti)
+    .OnDelete(DeleteBehavior.Restrict)
+    .HasForeignKey(sp => sp.SviluppatoreId);
+
+modelBuilder.Entity<SviluppaProdotto>()
+    .HasOne(sp => sp.Prodotto)
+    .WithMany(p => p.SviluppaProdotti)
+    .OnDelete(DeleteBehavior.Restrict)
+    .HasForeignKey(sp => sp.ProdottoId);
+```
+
+Nel caso in cui invece non si adottino nomi convenzionali per chiavi e relazioni (oppure si preferisca raccogliere tutta la configurazione in un'unica chiamata), le tre parti possono essere combinate dentro `.UsingEntity<SviluppaProdotto>(...)` mediante espressioni lambda:
+
+```cs
+// Variante Fluent API compatta in un'unica espressione UsingEntity
 modelBuilder.Entity<Sviluppatore>()
     .HasMany(s => s.Prodotti)
     .WithMany(p => p.Sviluppatori)
     .UsingEntity<SviluppaProdotto>(
-        //prima lambda expression per definire la chiave esterna su Prodotti
         left => left
             .HasOne(sp => sp.Prodotto)
             .WithMany(p => p.SviluppaProdotti)
             .OnDelete(DeleteBehavior.Restrict)
             .HasForeignKey(sp => sp.ProdottoId),
-        //seconda lambda expression per definire la chiave esterna su Sviluppatori
         right => right
             .HasOne(sp => sp.Sviluppatore)
             .WithMany(s => s.SviluppaProdotti)
             .OnDelete(DeleteBehavior.Restrict)
             .HasForeignKey(sp => sp.SviluppatoreId),
-        //terza lambda expression per definire la chiave primaria
         join => join.HasKey(sp => new { sp.SviluppatoreId, sp.ProdottoId })
     );
 ```
-
-#### Terzo modo: gestione tramite Data Annotations (EF Core 7+)
-
-A partire da **EF Core 7** (e quindi anche con EF Core 11 utilizzato in `AziendaAPI`), gran parte della configurazione delle chiavi e dell'integrità referenziale può essere espressa tramite *Data Annotations* direttamente sulla classe di join `SviluppaProdotto`:
-
-- **`[PrimaryKey(nameof(SviluppatoreId), nameof(ProdottoId))]`** (namespace `Microsoft.EntityFrameworkCore`, applicato sulla classe): definisce la chiave primaria composta. Prima di EF Core 7, l'attributo `[Key]` non era sufficiente per chiavi composte ed era obbligatorio usare `HasKey(...)` nella Fluent API.
-- **`[ForeignKey(...)]`** (namespace `System.ComponentModel.DataAnnotations.Schema`): rende esplicite le chiavi esterne, risultando utile soprattutto quando i nomi delle proprietà non seguono le convenzioni di denominazione di EF Core.
-- **`[DeleteBehavior(DeleteBehavior.Restrict)]`** (namespace `Microsoft.EntityFrameworkCore`, introdotto in EF Core 7): imposta il comportamento `ON DELETE RESTRICT`. È importante notare che l'attributo va applicato sulla **proprietà di navigazione** lato dipendente (`Prodotto` e `Sviluppatore` in `SviluppaProdotto`), non sulla proprietà scalare `int` della chiave esterna.
-
-Applicando questi attributi, la classe `SviluppaProdotto` di `AziendaAPI` diventa:
-
-```cs
-//file SviluppaProdotto.cs (variante con Data Annotations - EF Core 7+)
-using System.ComponentModel.DataAnnotations.Schema;
-using Microsoft.EntityFrameworkCore;
-
-namespace AziendaAPI.Model;
-
-[PrimaryKey(nameof(SviluppatoreId), nameof(ProdottoId))]
-public class SviluppaProdotto
-{
-    public int ProdottoId { get; set; }
-
-    [ForeignKey(nameof(ProdottoId))]
-    [DeleteBehavior(DeleteBehavior.Restrict)]
-    public Prodotto Prodotto { get; set; } = null!;
-
-    public int SviluppatoreId { get; set; }
-
-    [ForeignKey(nameof(SviluppatoreId))]
-    [DeleteBehavior(DeleteBehavior.Restrict)]
-    public Sviluppatore Sviluppatore { get; set; } = null!;
-}
-```
-
-:memo: :warning: **Che cosa resta comunque nella Fluent API?** Se nel modello si mantengono le *skip navigation* (`Sviluppatore.Prodotti` e `Prodotto.Sviluppatori`, usate ad esempio nelle query `s.Prodotti.Any(...)`), non esiste alcuna Data Annotation per indicare a EF Core che la classe `SviluppaProdotto` funge da tabella ponte per quelle due collection. Senza `.UsingEntity<SviluppaProdotto>()` in `OnModelCreating`, EF Core creerebbe **una seconda tabella di join implicita** (`ProdottoSviluppatore`) oltre a `SviluppaProdotti`.
-
-Con le annotations già definite su `SviluppaProdotto`, in `OnModelCreating` è quindi sufficiente ridurre la configurazione a quattro righe:
-
-```cs
-modelBuilder.Entity<Sviluppatore>()
-    .HasMany(s => s.Prodotti)
-    .WithMany(p => p.Sviluppatori)
-    .UsingEntity<SviluppaProdotto>();
-```
-
-Se invece si rinunciasse alle *skip navigation* (modellando la relazione molti a molti esclusivamente come due associazioni uno-a-molti verso `SviluppaProdotto`), le sole Data Annotations sarebbero sufficienti e non occorrerebbe configurare la relazione in `OnModelCreating`.
 
 #### Data Annotations vs Fluent API: altri vincoli e casi non coperti dall'esempio
 
@@ -1062,7 +1014,7 @@ public static class ProdottoEndpoints
             }
 
             // Elimina prima le righe in SviluppaProdotti:
-            // necessario perché è stata configurata l'opzione .OnDelete(DeleteBehavior.Restrict) sulla chiave esterna verso Prodotto.
+            // necessario perché è stata configurata [DeleteBehavior(DeleteBehavior.Restrict)] sulla chiave esterna verso Prodotto.
             // Si materializza la query con ToListAsync() prima di RemoveRange per evitare una SELECT sincrona bloccante.
             var righeDaEliminareInSviluppaProdotti = await db.SviluppaProdotti
                 .Where(sp => sp.ProdottoId == id)
@@ -1206,7 +1158,7 @@ public static class SviluppatoreEndpoints
             }
 
             // Elimina prima le righe in SviluppaProdotti:
-            // necessario perché è stata configurata l'opzione .OnDelete(DeleteBehavior.Restrict) sulla chiave esterna verso Sviluppatore.
+            // necessario perché è stata configurata [DeleteBehavior(DeleteBehavior.Restrict)] sulla chiave esterna verso Sviluppatore.
             // Si materializza la query con ToListAsync() prima di RemoveRange per evitare una SELECT sincrona bloccante.
             var righeDaEliminareInSviluppaProdotti = await db.SviluppaProdotti
                 .Where(sp => sp.SviluppatoreId == id)
