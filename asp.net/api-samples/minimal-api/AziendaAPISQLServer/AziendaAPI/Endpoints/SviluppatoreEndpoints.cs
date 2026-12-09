@@ -16,7 +16,7 @@ public static class SviluppatoreEndpoints
                 .Select(s => new SviluppatoreDTO(s))
                 .ToListAsync()));
 
-        app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreDTO sviluppatoreDTO) =>
+        app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreInputDTO input) =>
         {
             if (!await db.Aziende.AnyAsync(a => a.Id == id))
             {
@@ -25,8 +25,8 @@ public static class SviluppatoreEndpoints
 
             Sviluppatore sviluppatore = new()
             {
-                Nome = sviluppatoreDTO.Nome,
-                Cognome = sviluppatoreDTO.Cognome,
+                Nome = input.Nome,
+                Cognome = input.Cognome,
                 AziendaId = id
             };
             db.Sviluppatori.Add(sviluppatore);
@@ -104,12 +104,12 @@ public static class SviluppatoreEndpoints
                 ? Results.Ok(new SviluppatoreDTO(sviluppatore))
                 : Results.NotFound());
 
-        app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreDTO updateSviluppatore, int id) =>
+        app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreInputDTO input, int id) =>
         {
             Sviluppatore? sviluppatore = await db.Sviluppatori.FindAsync(id);
             if (sviluppatore is null) return Results.NotFound();
-            sviluppatore.Nome = updateSviluppatore.Nome;
-            sviluppatore.Cognome = updateSviluppatore.Cognome;
+            sviluppatore.Nome = input.Nome;
+            sviluppatore.Cognome = input.Cognome;
             await db.SaveChangesAsync();
             return Results.NoContent();
         });

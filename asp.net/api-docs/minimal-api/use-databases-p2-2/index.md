@@ -76,9 +76,9 @@ Nel progetto `AziendaAPI`, le operazioni che eseguono una **sola scrittura** sen
 
 ```cs
 // Un singolo SaveChangesAsync() è già atomico grazie alla transazione implicita di EF Core
-app.MapPost("/aziende", async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
+app.MapPost("/aziende", async (AziendaDbContext db, AziendaInputDTO input) =>
 {
-    var azienda = new Azienda { Nome = aziendaDTO.Nome, Indirizzo = aziendaDTO.Indirizzo };
+    var azienda = new Azienda { Nome = input.Nome, Indirizzo = input.Indirizzo };
     db.Aziende.Add(azienda);
     await db.SaveChangesAsync();
     return Results.Created($"/aziende/{azienda.Id}", new AziendaDTO(azienda));
@@ -90,13 +90,13 @@ app.MapPost("/aziende", async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
 Diverso e molto più delicato è il caso delle operazioni di aggiornamento (`PUT /aziende/{id}`, `PUT /prodotti/{id}`, `PUT /sviluppatori/{id}`), che seguono sempre lo schema **leggi → modifica in memoria → salva**:
 
 ```cs
-app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaInputDTO input, int id) =>
 {
     var azienda = await db.Aziende.FindAsync(id);   // (1) SELECT: avviene FUORI dalla transazione di SaveChangesAsync!
     if (azienda is null) return Results.NotFound();
 
-    azienda.Nome = updateAzienda.Nome;              // (2) Modifica in memoria nell'app
-    azienda.Indirizzo = updateAzienda.Indirizzo;
+    azienda.Nome = input.Nome;              // (2) Modifica in memoria nell'app
+    azienda.Indirizzo = input.Indirizzo;
 
     await db.SaveChangesAsync();                    // (3) START TRANSACTION; UPDATE Aziende SET ... WHERE Id = @id; COMMIT;
     return Results.NoContent();
@@ -139,13 +139,13 @@ Nel modello base di `AziendaAPI` non è stata introdotta una colonna `Version`/`
 
 ```cs
 // In AziendaEndpoints.cs (lo stesso schema è applicato in ProdottoEndpoints.cs e SviluppatoreEndpoints.cs)
-app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaInputDTO input, int id) =>
 {
     var azienda = await db.Aziende.FindAsync(id);
     if (azienda is null) return Results.NotFound();
 
-    azienda.Nome = updateAzienda.Nome;
-    azienda.Indirizzo = updateAzienda.Indirizzo;
+    azienda.Nome = input.Nome;
+    azienda.Indirizzo = input.Indirizzo;
 
     try
     {
@@ -199,7 +199,9 @@ Lo schema del database (`Aziende`, `Prodotti`, `Sviluppatori`, `SviluppaProdotti
 
 ### Nuovi DTO introdotti per le operazioni transazionali
 
-Nella cartella `ModelDTO` vengono aggiunti tre file dedicati ai nuovi endpoint compositi e batch:
+I DTO delle operazioni transazionali adottano gli stessi contratti degli endpoint CRUD. In `POST /aziende/completa`, le liste della richiesta contengono `ProdottoInputDTO` e `SviluppatoreInputDTO`. Il server assegna ai nuovi elementi l’ID dell’azienda appena salvata e restituisce i DTO di output con gli ID effettivi dopo il commit.
+
+L’assegnazione in blocco riceve invece `sviluppatoreIds` perché la richiesta si riferisce a sviluppatori già esistenti. L’endpoint usa questi ID per verificare e creare le associazioni con il prodotto indicato nella route.
 
 ```cs
 //file ModelDTO/CreaAziendaCompletaDTO.cs
@@ -209,8 +211,8 @@ public class CreaAziendaCompletaDTO
 {
     public string Nome { get; set; } = null!;
     public string? Indirizzo { get; set; }
-    public List<ProdottoDTO> Prodotti { get; set; } = [];
-    public List<SviluppatoreDTO> Sviluppatori { get; set; } = [];
+    public List<ProdottoInputDTO> Prodotti { get; set; } = [];
+    public List<SviluppatoreInputDTO> Sviluppatori { get; set; } = [];
     public bool AssociaTuttiGliSviluppatoriAiProdotti { get; set; }
 }
 
@@ -866,19 +868,24 @@ Protegge **sia la Finestra A (`FindAsync → SaveChangesAsync`) sia la Finestra 
 public int Version { get; set; } = 1;
 ```
 
+In questa variante, esponi `Version` nel DTO di risposta `AziendaDTO` e valorizzala nel mapping dall’entità. Per la PUT usa il DTO dedicato qui sotto. Il client rimanda la versione letta nella GET come valore atteso. Il server calcola quella successiva.
+
 ```cs
-// Nell'endpoint PUT /aziende/{id} (con Version esposto anche in AziendaDTO)
-app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+public sealed record AggiornaAziendaConVersioneDTO(string Nome, string? Indirizzo, int Version);
+```
+
+```cs
+app.MapPut("/aziende/{id}", async (AziendaDbContext db, AggiornaAziendaConVersioneDTO input, int id) =>
 {
     var azienda = await db.Aziende.FindAsync(id);
     if (azienda is null) return Results.NotFound();
 
     // Dice a EF Core quale versione aveva letto il client nella GET iniziale (Finestra B)
-    db.Entry(azienda).Property(a => a.Version).OriginalValue = updateAzienda.Version;
+    db.Entry(azienda).Property(a => a.Version).OriginalValue = input.Version;
 
-    azienda.Nome = updateAzienda.Nome;
-    azienda.Indirizzo = updateAzienda.Indirizzo;
-    azienda.Version = updateAzienda.Version + 1;
+    azienda.Nome = input.Nome;
+    azienda.Indirizzo = input.Indirizzo;
+    azienda.Version = input.Version + 1;
 
     try
     {

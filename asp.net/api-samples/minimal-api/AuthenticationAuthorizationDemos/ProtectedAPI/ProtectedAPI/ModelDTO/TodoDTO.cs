@@ -9,7 +9,6 @@ public class TodoDTO
 	public string Title { get; set; } = string.Empty;
 	public string Description { get; set; } = string.Empty;
 	public bool IsCompleted { get; set; }
-	public string? OwnerId { get; set; }
 	public DateTime CreatedAt { get; set; }
 
 	public TodoDTO()
@@ -22,7 +21,6 @@ public class TodoDTO
 		Title = todo.Title;
 		Description = todo.Description;
 		IsCompleted = todo.IsComplete;
-		OwnerId = todo.OwnerId;
 		CreatedAt = todo.CreatedAt;
 	}
 }

@@ -13,15 +13,15 @@ public static class ProiezioniEndpoints
 	{
 		//POST /proiezioni/
 		// crea una nuova proiezione;
-		group.MapPost("/proiezioni/", async (FilmDbContext db, ProiezioneDTO proiezioneDTO) =>
+		group.MapPost("/proiezioni/", async (FilmDbContext db, ProiezioneInputDTO input) =>
 		{
 			//codice che controlla l'integrità referenziale
-			Film? film = await db.Films.FindAsync(proiezioneDTO.FilmId);
+			Film? film = await db.Films.FindAsync(input.FilmId);
 			if(film is null)
 			{
 				return Results.NotFound();
 			}
-			Cinema? cinema = await db.Cinemas.FindAsync(proiezioneDTO.CinemaId);
+			Cinema? cinema = await db.Cinemas.FindAsync(input.CinemaId);
 			if (cinema is null)
 			{
 				return Results.NotFound();
@@ -29,14 +29,14 @@ public static class ProiezioniEndpoints
 			//creo un oggetto di tipo Proiezione
 			Proiezione proiezione = new ()
 			{
-				FilmId = proiezioneDTO.FilmId,
-				CinemaId = proiezioneDTO.CinemaId,
-				Data = proiezioneDTO.Data,
-				Ora= proiezioneDTO.Ora
+				FilmId = input.FilmId,
+				CinemaId = input.CinemaId,
+				Data = input.Data,
+				Ora= input.Ora
 			};
 			db.Proiezioni.Add(proiezione);
 			await db.SaveChangesAsync();
-			return Results.Created();
+			return Results.Created($"/api/proiezioni/{proiezione.Id}", new ProiezioneDTO(proiezione));
 		});
 		
 		//GET /proiezioni/

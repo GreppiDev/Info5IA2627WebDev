@@ -28,7 +28,7 @@ public static class FilmEndpoints
 
 		//PUT /films/{id} 
 		//modifica il film con l'id specificato
-		group.MapPut("/films/{id}", async (FilmDbContext db, int id, FilmDTO filmDTO)=>
+		group.MapPut("/films/{id}", async (FilmDbContext db, int id, FilmInputDTO input)=>
 		{
 			//verifico che il film con l'id specificato esista
 			Film? film = await db.Films.FindAsync(id);
@@ -37,10 +37,10 @@ public static class FilmEndpoints
 				return Results.NotFound();
 			}
 			//modifico il film
-			film.Titolo = filmDTO.Titolo;
-			film.RegistaId = filmDTO.RegistaId;
-			film.Durata = filmDTO.Durata;
-			film.DataProduzione = filmDTO.DataProduzione;
+			film.Titolo = input.Titolo;
+			film.RegistaId = input.RegistaId;
+			film.Durata = input.Durata;
+			film.DataProduzione = input.DataProduzione;
 			//salvo il film modificato
 			await db.SaveChangesAsync();
 			//restituisco la risposta
@@ -49,21 +49,21 @@ public static class FilmEndpoints
 		
 		//POST /films
 		//crea un nuovo film
-		group.MapPost("/films", async (FilmDbContext db, FilmDTO filmDTO)=>
+		group.MapPost("/films", async (FilmDbContext db, FilmInputDTO input)=>
 		{
 			//creo un nuovo film
 			Film film = new()
 			{
-				Titolo = filmDTO.Titolo,
-				RegistaId = filmDTO.RegistaId,
-				Durata = filmDTO.Durata,
-				DataProduzione = filmDTO.DataProduzione
+				Titolo = input.Titolo,
+				RegistaId = input.RegistaId,
+				Durata = input.Durata,
+				DataProduzione = input.DataProduzione
 			};
 			//aggiungo il film al database
 			db.Films.Add(film);
 			await db.SaveChangesAsync();
 			//restituisco la risposta
-			return Results.Created($"/films/{film.Id}", new FilmDTO(film));
+			return Results.Created($"/api/films/{film.Id}", new FilmDTO(film));
 		});
 
 		//DELETE /films/{id}

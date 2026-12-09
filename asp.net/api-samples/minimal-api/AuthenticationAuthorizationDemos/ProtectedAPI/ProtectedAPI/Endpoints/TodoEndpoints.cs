@@ -50,35 +50,30 @@ public static class TodoEndpoints
 		.AllowAnonymous();
 
 		// POST - requires Member or Admin role with security stamp validation
-		group.MapPost("/todos", async (HttpContext context, AppDbContext db, TodoDTO todoDto) =>
+		group.MapPost("/todos", async (HttpContext context, AppDbContext db, TodoInputDTO input) =>
 		{
 			// Ottieni l'ID dell'utente autenticato
 			var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
 
 			var todo = new Todo
 			{
-				Title = todoDto.Title,
-				Description = todoDto.Description,
-				IsComplete = todoDto.IsCompleted,
+				Title = input.Title,
+				Description = input.Description,
+				IsComplete = input.IsCompleted,
 				OwnerId = userId, // Imposta l'OwnerId con l'ID dell'utente autenticato
 				CreatedAt = DateTime.UtcNow
 			};
 
 			db.Todos.Add(todo);
 			await db.SaveChangesAsync();
-			return Results.Created($"/todos/{todo.Id}", new TodoDTO(todo));
+			return Results.Created($"/api/todos/{todo.Id}", new TodoDTO(todo));
 		})
 		.RequireAuthorization("RequireMemberOrAdmin")
 		.ValidateSecurityStamp();
 
 		// PUT - requires authentication
-		group.MapPut("/todos/{id}", async (HttpContext context, AppDbContext db, int id, TodoDTO todoDto) =>
+		group.MapPut("/todos/{id}", async (HttpContext context, AppDbContext db, int id, TodoInputDTO input) =>
 		{
-			if (id != todoDto.Id)
-			{
-				return Results.BadRequest("Id mIdmatch");
-			}
-
 			var todo = await db.Todos.FindAsync(id);
 			if (todo == null)
 			{
@@ -94,9 +89,9 @@ public static class TodoEndpoints
 				return Results.Forbid();
 			}
 
-			todo.Title = todoDto.Title;
-			todo.Description = todoDto.Description;
-			todo.IsComplete = todoDto.IsCompleted;
+			todo.Title = input.Title;
+			todo.Description = input.Description;
+			todo.IsComplete = input.IsCompleted;
 
 			await db.SaveChangesAsync();
 			return Results.NoContent();

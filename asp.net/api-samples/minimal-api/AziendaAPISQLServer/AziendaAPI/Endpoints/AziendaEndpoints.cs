@@ -16,9 +16,9 @@ public static class AziendaEndpoints
                 .Select(a => new AziendaDTO(a))
                 .ToListAsync()));
 
-        app.MapPost("/aziende", async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
+        app.MapPost("/aziende", async (AziendaDbContext db, AziendaInputDTO input) =>
         {
-            var azienda = new Azienda { Nome = aziendaDTO.Nome, Indirizzo = aziendaDTO.Indirizzo };
+            var azienda = new Azienda { Nome = input.Nome, Indirizzo = input.Indirizzo };
             db.Aziende.Add(azienda);
             await db.SaveChangesAsync();
             return Results.Created($"/aziende/{azienda.Id}", new AziendaDTO(azienda));
@@ -32,12 +32,12 @@ public static class AziendaEndpoints
                 ? Results.Ok(new AziendaDTO(azienda))
                 : Results.NotFound());
 
-        app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+        app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaInputDTO input, int id) =>
         {
             var azienda = await db.Aziende.FindAsync(id);
             if (azienda is null) return Results.NotFound();
-            azienda.Nome = updateAzienda.Nome;
-            azienda.Indirizzo = updateAzienda.Indirizzo;
+            azienda.Nome = input.Nome;
+            azienda.Indirizzo = input.Indirizzo;
             await db.SaveChangesAsync();
             return Results.NoContent();
         });

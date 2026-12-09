@@ -434,11 +434,13 @@ Si consideri il progetto di Minimal API ASP.NET `AziendaAPI` già sviluppato pre
 
     - **POST `/api/aziende`:**
 
+        `AziendaInputDTO` descrive i campi accettati nel body. Dopo l’INSERT, l’handler costruisce `AziendaDTO` con l’ID letto dal database e restituisce questa rappresentazione nel `201 Created`. Anche le GET mappano le colonne del risultato SQL su `AziendaDTO`. [Definizione dei DTO](../use-databases-p2/index.md#dto-di-input-e-output).
+
         ```cs
-        app.MapPost("/api/aziende", async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
+        app.MapPost("/api/aziende", async (AziendaDbContext db, AziendaInputDTO input) =>
         {
             // Validazione...
-            if (aziendaDTO == null) return Results.BadRequest("Dati azienda mancanti.");
+            if (input == null) return Results.BadRequest("Dati azienda mancanti.");
 
             using var transaction = await db.Database.BeginTransactionAsync();
 
@@ -447,7 +449,7 @@ Si consideri il progetto di Minimal API ASP.NET `AziendaAPI` già sviluppato pre
                 // 1. Esegui l'INSERT
                 int rowsAffected = await db.Database.ExecuteSqlAsync(
                     $@"INSERT INTO Aziende (Nome,Indirizzo)
-                    VALUES ({aziendaDTO.Nome},{aziendaDTO.Indirizzo})");
+                    VALUES ({input.Nome},{input.Indirizzo})");
 
                 int generatedId = 0;
 
@@ -458,11 +460,16 @@ Si consideri il progetto di Minimal API ASP.NET `AziendaAPI` già sviluppato pre
                         $"SELECT LAST_INSERT_ID() AS Value") // <-- AS Value serve perché EF Core nel caso di query che restituiscono uno scalare effettua wrapping della query in una query esterna su cui invoca il campo Value
                         .SingleAsync();
 
-                    aziendaDTO.Id = generatedId;
+                    var response = new AziendaDTO
+                    {
+                        Id = generatedId,
+                        Nome = input.Nome,
+                        Indirizzo = input.Indirizzo
+                    };
 
                     await transaction.CommitAsync();
 
-                    return Results.Created($"/api/aziende/{generatedId}", aziendaDTO);
+                    return Results.Created($"/api/aziende/{generatedId}", response);
                 }
                 else
                 {
@@ -483,15 +490,15 @@ Si consideri il progetto di Minimal API ASP.NET `AziendaAPI` già sviluppato pre
     - **PUT `/api/aziende/{id}`:**
 
         ```cs
-        app.MapPut("/api/aziende/{id:int}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+        app.MapPut("/api/aziende/{id:int}", async (AziendaDbContext db, AziendaInputDTO input, int id) =>
         {
             // Validazione DTO...
-            if (updateAzienda == null || string.IsNullOrWhiteSpace(updateAzienda.Nome))
+            if (input == null || string.IsNullOrWhiteSpace(input.Nome))
                 return Results.BadRequest("Dati azienda non validi.");
 
             int rowsAffected = await db.Database.ExecuteSqlAsync(
                 $@"UPDATE Aziende
-                SET Nome = {updateAzienda.Nome}, Indirizzo = {updateAzienda.Indirizzo}
+                SET Nome = {input.Nome}, Indirizzo = {input.Indirizzo}
                 WHERE Id = {id}");
 
             // Se rowsAffected è 0, considera l'entità come non trovata.

@@ -39,14 +39,14 @@ public static class ProdottoEndpoints
         });
 
         // ORIGINALE LINQ:
-        // app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoDTO prodottoDTO) =>
+        // app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoInputDTO input) =>
         // {
         //     Azienda? azienda = await db.Aziende.FindAsync(id);
         //     if (azienda != null) { ... AddAsync, SaveChangesAsync ... } else { return Results.NotFound(); }
         // });
 
         // CON SQL RAW (INSERT + Get ID)
-        app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoDTO prodottoDTO) =>
+        app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoInputDTO input) =>
         {
             // 1. Verifica esistenza Azienda
             var aziendaExists = await db.Database
@@ -57,7 +57,7 @@ public static class ProdottoEndpoints
             }
 
             // Validazione DTO base
-            if (prodottoDTO == null || string.IsNullOrWhiteSpace(prodottoDTO.Nome))
+            if (input == null || string.IsNullOrWhiteSpace(input.Nome))
                 return Results.BadRequest("Dati prodotto non validi.");
 
             using var transaction = await db.Database.BeginTransactionAsync();
@@ -66,7 +66,7 @@ public static class ProdottoEndpoints
                 // 2. Esegui INSERT
                 int rowsAffected = await db.Database.ExecuteSqlAsync(
                     $@"INSERT INTO Prodotti (Nome, Descrizione, AziendaId)
-                       VALUES ({prodottoDTO.Nome}, {prodottoDTO.Descrizione}, {id})"); // Usa l'ID dalla route
+                       VALUES ({input.Nome}, {input.Descrizione}, {id})"); // Usa l'ID dalla route
 
                 int generatedId = 0;
                 if (rowsAffected > 0)
@@ -78,10 +78,15 @@ public static class ProdottoEndpoints
 
                     await transaction.CommitAsync();
 
-                    // Aggiorna DTO con ID e restituisci
-                    prodottoDTO.Id = generatedId;
-                    prodottoDTO.AziendaId = id; // Imposta anche AziendaId nel DTO restituito
-                    return Results.Created($"/aziende/{id}/prodotti/{generatedId}", prodottoDTO);
+                    var response = new ProdottoDTO
+                    {
+                        Id = generatedId,
+                        AziendaId = id,
+                        Nome = input.Nome,
+                        Descrizione = input.Descrizione
+                    };
+
+                    return Results.Created($"/prodotti/{generatedId}", response);
                 }
                 else
                 {
@@ -125,20 +130,20 @@ public static class ProdottoEndpoints
         });
 
         // ORIGINALE LINQ:
-        // app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoDTO updateProdotto, int id) => { ... FindAsync, update, SaveChangesAsync ...});
+        // app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoInputDTO input, int id) => { ... FindAsync, update, SaveChangesAsync ...});
 
         // CON SQL RAW (UPDATE)
-        app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoDTO updateProdotto, int id) =>
+        app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoInputDTO input, int id) =>
         {
             // Validazione DTO
-            if (updateProdotto == null || string.IsNullOrWhiteSpace(updateProdotto.Nome))
+            if (input == null || string.IsNullOrWhiteSpace(input.Nome))
                 return Results.BadRequest("Dati prodotto non validi.");
 
             // Esegui direttamente l'UPDATE
             int rowsAffected = await db.Database.ExecuteSqlAsync(
                 $@"UPDATE Prodotti
-                   SET Nome = {updateProdotto.Nome},
-                       Descrizione = {updateProdotto.Descrizione}
+                   SET Nome = {input.Nome},
+                       Descrizione = {input.Descrizione}
                    WHERE Id = {id}");
 
             // Se rowsAffected è 0, l'ID non esisteva

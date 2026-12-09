@@ -32,31 +32,31 @@ public static class CinemaEndpoints
 
 		// POST / cinemas
 		// - per creare un nuovo cinema;
-		group.MapPost("/cinemas", async (FilmDbContext db, CinemaDTO cinemaDto) =>
+		group.MapPost("/cinemas", async (FilmDbContext db, CinemaInputDTO input) =>
 		{
 			var cinema = new Cinema
 			{
-				Nome = cinemaDto.Nome,
-				Città = cinemaDto.Citta,
-				Indirizzo = cinemaDto.Indirizzo
+				Nome = input.Nome,
+				Città = input.Citta,
+				Indirizzo = input.Indirizzo
 			};
 			db.Cinemas.Add(cinema);
 			await db.SaveChangesAsync();
-			return Results.Created($"/cinemas/{cinema.Id}", cinema);
+			return Results.Created($"/api/cinemas/{cinema.Id}", new CinemaDTO(cinema));
 		});
 
 		// PUT / cinemas / {id}
 		// - per modificare un cinema esistente;
-		group.MapPut("/cinemas/{id}", async (FilmDbContext db, int id, CinemaDTO cinemaDto) =>
+		group.MapPut("/cinemas/{id}", async (FilmDbContext db, int id, CinemaInputDTO input) =>
 		{
 			var cinema = await db.Cinemas.FindAsync(id);
 			if (cinema is null)
 			{
 				return Results.NotFound();
 			}
-			cinema.Nome = cinemaDto.Nome;
-			cinema.Città = cinemaDto.Citta;
-			cinema.Indirizzo = cinemaDto.Indirizzo;
+			cinema.Nome = input.Nome;
+			cinema.Città = input.Citta;
+			cinema.Indirizzo = input.Indirizzo;
 			await db.SaveChangesAsync();
 			return Results.NoContent();
 		});

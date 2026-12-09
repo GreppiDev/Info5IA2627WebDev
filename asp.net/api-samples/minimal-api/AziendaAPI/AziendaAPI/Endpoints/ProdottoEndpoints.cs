@@ -25,7 +25,7 @@ public static class ProdottoEndpoints
             return Results.Ok(prodotti);
         });
 
-        app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoDTO prodottoDTO) =>
+        app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoInputDTO input) =>
         {
             if (!await db.Aziende.AnyAsync(a => a.Id == id))
             {
@@ -34,8 +34,8 @@ public static class ProdottoEndpoints
 
             Prodotto prodotto = new()
             {
-                Nome = prodottoDTO.Nome,
-                Descrizione = prodottoDTO.Descrizione,
+                Nome = input.Nome,
+                Descrizione = input.Descrizione,
                 AziendaId = id
             };
             db.Prodotti.Add(prodotto);
@@ -57,12 +57,12 @@ public static class ProdottoEndpoints
                 ? Results.Ok(new ProdottoDTO(prodotto))
                 : Results.NotFound());
 
-        app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoDTO updateProdotto, int id) =>
+        app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoInputDTO input, int id) =>
         {
             Prodotto? prodotto = await db.Prodotti.FindAsync(id);
             if (prodotto is null) return Results.NotFound();
-            prodotto.Nome = updateProdotto.Nome;
-            prodotto.Descrizione = updateProdotto.Descrizione;
+            prodotto.Nome = input.Nome;
+            prodotto.Descrizione = input.Descrizione;
             await db.SaveChangesAsync();
             return Results.NoContent();
         });

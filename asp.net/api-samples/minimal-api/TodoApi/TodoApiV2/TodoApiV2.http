@@ -1,21 +1,21 @@
 @TodoApiV2_HostAddress = http://localhost:5170
 
-GET {{TodoApiV2_HostAddress}}/weatherforecast/
+GET {{TodoApiV2_HostAddress}}/public/todos/completed
 Accept: application/json
 
 ###
 # Get all todo items
-GET {{TodoApiV2_HostAddress}}/todoitems
+GET {{TodoApiV2_HostAddress}}/public/todos
 Accept: application/json
     
 ###
 # Get a specific todo item by id
-GET {{TodoApiV2_HostAddress}}/todoitems/1
+GET {{TodoApiV2_HostAddress}}/public/todos/1
 Accept: application/json
 
 ###
 # Create a new todo item
-POST {{TodoApiV2_HostAddress}}/todoitems
+POST {{TodoApiV2_HostAddress}}/public/todos
 Content-Type: application/json
 
 {
@@ -25,15 +25,14 @@ Content-Type: application/json
 
 ###
 # Update an existing todo item
-PUT {{TodoApiV2_HostAddress}}/todoitems/1
+PUT {{TodoApiV2_HostAddress}}/public/todos/1
 Content-Type: application/json
 
 {
-    "id": 1,
     "name": "Updated Todo",
     "isComplete": true
 }
 
 ###
 # Delete a todo item
-DELETE {{TodoApiV2_HostAddress}}/todoitems/1
+DELETE {{TodoApiV2_HostAddress}}/public/todos/1

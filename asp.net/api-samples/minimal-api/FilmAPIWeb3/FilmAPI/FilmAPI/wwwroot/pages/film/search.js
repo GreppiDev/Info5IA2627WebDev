@@ -220,7 +220,6 @@ document.addEventListener('DOMContentLoaded', function() {
         try {
             const filmId = document.getElementById('editFilmId').value;
             const filmData = {
-                id: parseInt(filmId),
                 titolo: document.getElementById('editTitolo').value,
                 dataProduzione: document.getElementById('editDataProduzione').value,
                 durata: parseInt(document.getElementById('editDurata').value),

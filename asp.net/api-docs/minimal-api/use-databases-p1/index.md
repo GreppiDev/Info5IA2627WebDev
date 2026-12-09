@@ -100,6 +100,26 @@ public class Pizza
 }
 ```
 
+Nella cartella `ModelDTO` crea i tipi per il contratto HTTP. POST e PUT ricevono `PizzaInputDTO` con i campi modificabili. L’handler della POST costruisce una nuova entità e il database le assegna un ID. Le GET e la risposta della POST usano `PizzaDTO`, che include l’identificativo generato. Nella PUT l’identificativo arriva dalla route.
+
+```cs
+// PizzaInputDTO.cs
+namespace PizzaStoreV1.ModelDTO;
+
+public class PizzaInputDTO
+{
+    public string? Name { get; set; }
+    public string? Description { get; set; }
+}
+```
+
+```cs
+// PizzaDTO.cs
+namespace PizzaStoreV1.ModelDTO;
+
+public sealed record PizzaDTO(int Id, string? Name, string? Description);
+```
+
 Si aggiunga la classe `PizzaDb` nella cartella `Data`:
 
 ```cs
@@ -126,6 +146,7 @@ Si modifichi il file `Program.cs` come segue:
 ```cs
 using Microsoft.EntityFrameworkCore;
 using PizzaStoreV1.Model;
+using PizzaStoreV1.ModelDTO;
 using PizzaStoreV1.Data;
 using Scalar.AspNetCore;
 
@@ -156,23 +177,27 @@ if (app.Environment.IsDevelopment())
 //creations of API Endpoint Routes
 app.MapGet("/", () => "Hello World!");
 
-app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.ToListAsync());
+app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 
-app.MapPost("/pizza", async (PizzaDb db, Pizza pizza) =>
+app.MapPost("/pizza", async (PizzaDb db, PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
 
-app.MapGet("/pizza/{id}", async (PizzaDb db, int id) => await db.Pizzas.FindAsync(id));
+app.MapGet("/pizza/{id}", async (PizzaDb db, int id) =>
+	await db.Pizzas.FindAsync(id) is Pizza pizza
+		? new PizzaDTO(pizza.Id, pizza.Name, pizza.Description)
+		: null);
 
-app.MapPut("/pizza/{id}", async (PizzaDb db, Pizza updatePizza, int id) =>
+app.MapPut("/pizza/{id}", async (PizzaDb db, PizzaInputDTO input, int id) =>
 {
 	var pizza = await db.Pizzas.FindAsync(id);
 	if (pizza is null) return Results.NotFound();
-	pizza.Name = updatePizza.Name;
-	pizza.Description = updatePizza.Description;
+	pizza.Name = input.Name;
+	pizza.Description = input.Description;
 	await db.SaveChangesAsync();
 	return Results.NoContent();
 });
@@ -209,6 +234,7 @@ Nel file `Program.cs` si modifichi il codice con le istruzioni indicate di segui
 using Microsoft.EntityFrameworkCore;
 using PizzaStoreV1.Data;
 using PizzaStoreV1.Model;
+using PizzaStoreV1.ModelDTO;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -243,23 +269,27 @@ if (app.Environment.IsDevelopment())
 //creations of API Endpoint Routes
 app.MapGet("/", () => "Hello World!");
 
-app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.ToListAsync());
+app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 
-app.MapPost("/pizza", async (PizzaDb db, Pizza pizza) =>
+app.MapPost("/pizza", async (PizzaDb db, PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
 
-app.MapGet("/pizza/{id}", async (PizzaDb db, int id) => await db.Pizzas.FindAsync(id));
+app.MapGet("/pizza/{id}", async (PizzaDb db, int id) =>
+	await db.Pizzas.FindAsync(id) is Pizza pizza
+		? new PizzaDTO(pizza.Id, pizza.Name, pizza.Description)
+		: null);
 
-app.MapPut("/pizza/{id}", async (PizzaDb db, Pizza updatePizza, int id) =>
+app.MapPut("/pizza/{id}", async (PizzaDb db, PizzaInputDTO input, int id) =>
 {
 	var pizza = await db.Pizzas.FindAsync(id);
 	if (pizza is null) return Results.NotFound();
-	pizza.Name = updatePizza.Name;
-	pizza.Description = updatePizza.Description;
+	pizza.Name = input.Name;
+	pizza.Description = input.Description;
 	await db.SaveChangesAsync();
 	return Results.NoContent();
 });
@@ -384,7 +414,7 @@ dotnet add package Microting.EntityFrameworkCore.MySql
 
 > :memo: **Nota su Docker e MariaDB:** avviando il database con `mariadb:lts` in Docker, è possibile verificare la versione esatta del server con `docker exec <nome_container> mariadb --version` (es. `12.3.3-MariaDB`) da riportare poi in `new MariaDbServerVersion(...)`.
 
-Si copi il contenuto di `Program.cs` e delle cartelle `Model` e `Data` nel progetto `PizzaStoreV2`, modificando opportunamente i namespace, con il nome del nuovo progetto. A questo punto, occorre modificare la parte di codice relativa al database provider e sostituire le istruzioni relative a `Sqlite`, con quelle relative a `MariaDb`. Di seguito si riportano i file del progetto con le modifiche apportate.
+Si copi il contenuto di `Program.cs` e delle cartelle `Model`, `ModelDTO` e `Data` nel progetto `PizzaStoreV2`, modificando opportunamente i namespace, con il nome del nuovo progetto. A questo punto, occorre modificare la parte di codice relativa al database provider e sostituire le istruzioni relative a `Sqlite`, con quelle relative a `MariaDb`. Di seguito si riportano i file del progetto con le modifiche apportate.
 
 File `appsettings.json`
 
@@ -446,6 +476,7 @@ public class Pizza
 //file Program.cs
 using Microsoft.EntityFrameworkCore;
 using PizzaStoreV2.Model;
+using PizzaStoreV2.ModelDTO;
 using PizzaStoreV2.Data;
 using Scalar.AspNetCore;
 
@@ -504,24 +535,28 @@ app.MapGet("/", () => "Hello World!");
 
 //Disabling change tracking is useful for read-only scenarios because it avoids the overhead of setting up change tracking for each entity instance. You should not disable change tracking if you want to manipulate entity instances and persist those changes to the database using DbContext.SaveChanges().
 //							È utile in contesti di sola lettura 👇
-app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.AsNoTracking().ToListAsync());
+app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.AsNoTracking().Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 
 
-app.MapPost("/pizza", async (PizzaDb db, Pizza pizza) =>
+app.MapPost("/pizza", async (PizzaDb db, PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
 
-app.MapGet("/pizza/{id}", async (PizzaDb db, int id) => await db.Pizzas.FindAsync(id));
+app.MapGet("/pizza/{id}", async (PizzaDb db, int id) =>
+	await db.Pizzas.FindAsync(id) is Pizza pizza
+		? new PizzaDTO(pizza.Id, pizza.Name, pizza.Description)
+		: null);
 
-app.MapPut("/pizza/{id}", async (PizzaDb db, Pizza updatePizza, int id) =>
+app.MapPut("/pizza/{id}", async (PizzaDb db, PizzaInputDTO input, int id) =>
 {
 	var pizza = await db.Pizzas.FindAsync(id);
 	if (pizza is null) return Results.NotFound();
-	pizza.Name = updatePizza.Name;
-	pizza.Description = updatePizza.Description;
+	pizza.Name = input.Name;
+	pizza.Description = input.Description;
 	await db.SaveChangesAsync();
 	return Results.NoContent();
 });

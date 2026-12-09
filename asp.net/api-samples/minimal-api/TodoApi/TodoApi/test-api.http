@@ -26,7 +26,6 @@ PUT {{TodoApi_HostAddress}}/todoitems/1
 Content-Type: application/json
 
 {
-    "id": 1,
     "name": "Updated Todo",
     "isComplete": true
 }

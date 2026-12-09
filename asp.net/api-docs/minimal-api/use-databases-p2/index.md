@@ -15,7 +15,7 @@
       - [Data Annotations vs Fluent API: altri vincoli e casi non coperti dall'esempio](#data-annotations-vs-fluent-api-altri-vincoli-e-casi-non-coperti-dallesempio)
     - [Collegamento dell'applicazione con il DBMS](#collegamento-dellapplicazione-con-il-dbms)
     - [Migration](#migration)
-    - [View Model per i dati - DTO](#view-model-per-i-dati---dto)
+    - [DTO di input e output](#dto-di-input-e-output)
     - [Migrazione con `Code First Approach` (solo per sviluppo e testing)](#migrazione-con-code-first-approach-solo-per-sviluppo-e-testing)
     - [Visualizzazione delle API con Scalar](#visualizzazione-delle-api-con-scalar)
     - [Gestione di tanti Endpoints](#gestione-di-tanti-endpoints)
@@ -646,40 +646,52 @@ Per creare il database fisico si può procedere in diversi modi:
 
 2. effettuando la migrazione direttamente da codice, come sarà mostrato nei prossimi paragrafi.
 
-Nel paragrafo seguente viene mostrato come realizzare un View Model per i dati esposti dalle REST API
+### DTO di input e output
 
-### View Model per i dati - DTO
+Le entità `Azienda`, `Prodotto` e `Sviluppatore` rappresentano i dati e le relazioni per EF Core. I DTO in `ModelDTO` definiscono invece quali dati attraversano il confine HTTP. Le proprietà di navigazione e le collezioni del modello restano nel codice che accede al database.
 
-Prima di procedere con la scrittura del codice dell'applicazione web si proceda alla scrittura di una View per il modello dei dati che le API esporranno alle applicazioni client. Infatti, il modello dei dati utilizzato dall'applicazione contiene una serie di componenti che sono funzionali al modo di gestire i dati mediante l'ORM (Object Relational Mapper) `EF Core`, ma che non devono necessariamente essere esposte alle applicazioni client. Ad esempio, le componenti di tipo reference, usate per le chiavi esterne, oppure le collections introdotte per creare le cosiddette navigation properties non dovrebbero comparire negli oggetti restituiti dalle Web API. Tutti questi dettagli devono essere filtrati alle applicazioni client. Per fare questo verrà utilizzato il concetto di [`Data Transfer Object`](https://en.wikipedia.org/wiki/Data_transfer_object), già illustrato negli esempi precedenti.
+| Risorsa | DTO di input per POST e PUT | DTO di output per GET e POST |
+| --- | --- | --- |
+| Azienda | `AziendaInputDTO` con nome e indirizzo | `AziendaDTO` con anche `Id` |
+| Prodotto | `ProdottoInputDTO` con nome e descrizione | `ProdottoDTO` con anche `Id` e `AziendaId` |
+| Sviluppatore | `SviluppatoreInputDTO` con nome e cognome | `SviluppatoreDTO` con anche `Id` e `AziendaId` |
 
-Si può fare a meno dei DTO? Praticamente sì, ma non è una buona idea. Basta leggere alcuni articoli online per rendersene conto, come, ad esempio:
+Per creare un prodotto con `POST /aziende/7/prodotti`, il client invia solo nome e descrizione. L’handler ricava `AziendaId` dall’URL, verifica l’esistenza dell’azienda e ottiene l’ID del prodotto dopo il salvataggio. In `PUT /prodotti/42`, l’URL identifica il prodotto e il body contiene i campi da sostituire. La modifica di questi campi lascia intatta l’associazione con l’azienda.
 
-- [**REST API - DTOs or not?**](https://stackoverflow.com/a/36175349).
+```http
+POST /aziende/7/prodotti
+Content-Type: application/json
 
-	*This pattern was created with a very well defined purpose: **transfer data to *remote interfaces***, just like **web services**. This pattern fits very well in a REST API and DTOs will give you more **flexibility** in the long run.*
+{"nome":"Gestionale","descrizione":"Gestione ordini"}
+```
 
-	*The models that represent the **domain** of your application and the models that represent the **data handled by your API** are (or at least should be) **different concerns** and should be **decoupled** from each other. You don't want to break your API clients when you add, remove or rename a field from the application domain model.*
+```http
+HTTP/1.1 201 Created
+Location: /prodotti/42
+Content-Type: application/json
 
-	*While your service layer operates over the domain/persistence models, your API controllers should operate over a different set of models. As your domain/persistence models evolve to support new business requirements, for example, you may want to create new versions of the API models to support these changes. You also may want to deprecate the old versions of your API as new versions are released. And it's perfectly possible to achieve when the things are decoupled.*
+{"id":42,"aziendaId":7,"nome":"Gestionale","descrizione":"Gestione ordini"}
+```
 
-	*Just to mention a few benefits of exposing DTOs instead of persistence models:*
+Una chiave esterna può essere un input quando il client deve scegliere una risorsa esistente e la route non la specifica. Per esempio, `POST /api/proiezioni` in [FilmAPIWeb3](../../../api-samples/minimal-api/FilmAPIWeb3/FilmAPI/FilmAPI/Endpoints/ProiezioniEndpoints.cs) accetta `filmId` e `cinemaId` e ne verifica l’esistenza. In `POST /api/registi/{id}/films` il regista è già indicato nella route. Il DTO per questa operazione contiene titolo, data di produzione e durata. [Endpoint di FilmAPIWeb3](../../../api-samples/minimal-api/FilmAPIWeb3/FilmAPI/FilmAPI/Endpoints/RegistaEndpoints.cs).
 
-	- *Decouple* persistence models from API models.
-	- DTOs can be *tailored* to your needs and they are great when exposing only a set of attributes of your persistence entities. You won't need annotations such as [@XmlTransient](http://docs.oracle.com/javaee/7/api/javax/xml/bind/annotation/XmlTransient.html) and [@JsonIgnore](https://fasterxml.github.io/jackson-annotations/javadoc/2.7/com/fasterxml/jackson/annotation/JsonIgnore.html) to avoid the serialization of some attributes.
-	- By using DTOs, you will avoid a *hell of annotations* in your persistence entities, that is, your persistence entities won't be bloated with non persistence related annotations.
-	- You will have *full control* over the attributes you are receiving when creating or updating a resource.
-	- If you are using [Swagger](https://github.com/swagger-api/swagger-core), you can use [@ApiModel](https://github.com/swagger-api/swagger-core/wiki/Annotations-1.5.X#apimodel) and [@ApiModelProperty](https://github.com/swagger-api/swagger-core/wiki/Annotations-1.5.X#apimodelproperty) annotations to document your API models without messing your persistence entities.
-	- You can have different DTOs for each version of your API.
-	- You'll have more flexibility when mapping relationships.
-	- You can have different DTOs for different media types.
-	- Your DTOs can have a list of links for [HATEOAS](https://en.wikipedia.org/wiki/HATEOAS). That's the kind of thing that shouldn't be added to persistence objects. When using [Spring HATEOAS](https://spring.io/projects/spring-hateoas), you can make your DTO classes extend [RepresentationModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/RepresentationModel.html) (formerly known as [ResourceSupport](https://docs.spring.io/spring-hateoas/docs/0.25.0.RELEASE/api/org/springframework/hateoas/ResourceSupport.html)) or wrap them with [EntityModel](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/EntityModel.html) (formerly known as [Resource](https://docs.spring.io/spring-hateoas/docs/0.25.0.RELEASE/api/org/springframework/hateoas/Resource.html)).
+POST e PUT possono condividere un tipo di input quando hanno lo stesso insieme di campi e le stesse regole. Se un campo è ammesso solo in creazione, se valgono regole diverse o se l’aggiornamento è parziale, è utile definire un tipo dedicato. Per `SviluppaProdotto` la coppia di identificativi è già nella route. L’operazione crea l’associazione e risponde senza una rappresentazione dell’entità.
 
-- [**Why you need to use DTO's in your REST API**](https://medium.com/@enocklubowa/why-you-need-to-use-dtos-in-your-rest-api-d9d6d7be5450)
-
-Si crei la cartella `ModelDTO` con dentro le versioni DTO dei dati del modello:
+Crea questi due file in `ModelDTO` per `Azienda`.
 
 ```cs
-//file AziendaDTO.cs
+// AziendaInputDTO.cs
+namespace AziendaAPI.ModelDTO;
+
+public class AziendaInputDTO
+{
+    public string Nome { get; set; } = null!;
+    public string? Indirizzo { get; set; }
+}
+```
+
+```cs
+// AziendaDTO.cs
 using AziendaAPI.Model;
 
 namespace AziendaAPI.ModelDTO;
@@ -695,8 +707,21 @@ public class AziendaDTO
 }
 ```
 
+Crea questi due file in `ModelDTO` per `Prodotto`.
+
 ```cs
-//file ProdottoDTO.cs
+// ProdottoInputDTO.cs
+namespace AziendaAPI.ModelDTO;
+
+public class ProdottoInputDTO
+{
+    public string Nome { get; set; } = null!;
+    public string? Descrizione { get; set; }
+}
+```
+
+```cs
+// ProdottoDTO.cs
 using AziendaAPI.Model;
 
 namespace AziendaAPI.ModelDTO;
@@ -713,8 +738,21 @@ public class ProdottoDTO
 }
 ```
 
+Crea questi due file in `ModelDTO` per `Sviluppatore`.
+
 ```cs
-//file SviluppatoreDTO.cs
+// SviluppatoreInputDTO.cs
+namespace AziendaAPI.ModelDTO;
+
+public class SviluppatoreInputDTO
+{
+    public string Nome { get; set; } = null!;
+    public string Cognome { get; set; } = null!;
+}
+```
+
+```cs
+// SviluppatoreDTO.cs
 using AziendaAPI.Model;
 
 namespace AziendaAPI.ModelDTO;
@@ -730,8 +768,6 @@ public class SviluppatoreDTO
     (Id, AziendaId, Nome, Cognome) = (sviluppatore.Id, sviluppatore.AziendaId, sviluppatore.Nome, sviluppatore.Cognome);
 }
 ```
-
-Si noti che non è stata creata una versione `DTO` della classe `SviluppaProdotto` perché le API non restituiscono valori di questa classe, che serve solo per descrivere i collegamenti tra `Sviluppatore` e `Prodotto`.
 
 ### Migrazione con `Code First Approach` (solo per sviluppo e testing)
 
@@ -884,9 +920,9 @@ public static class AziendaEndpoints
                 .Select(a => new AziendaDTO(a))
                 .ToListAsync()));
 
-        app.MapPost("/aziende", async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
+        app.MapPost("/aziende", async (AziendaDbContext db, AziendaInputDTO input) =>
         {
-            var azienda = new Azienda { Nome = aziendaDTO.Nome, Indirizzo = aziendaDTO.Indirizzo };
+            var azienda = new Azienda { Nome = input.Nome, Indirizzo = input.Indirizzo };
             db.Aziende.Add(azienda);
             await db.SaveChangesAsync();
             return Results.Created($"/aziende/{azienda.Id}", new AziendaDTO(azienda));
@@ -900,12 +936,12 @@ public static class AziendaEndpoints
                 ? Results.Ok(new AziendaDTO(azienda))
                 : Results.NotFound());
 
-        app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+        app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaInputDTO input, int id) =>
         {
             var azienda = await db.Aziende.FindAsync(id);
             if (azienda is null) return Results.NotFound();
-            azienda.Nome = updateAzienda.Nome;
-            azienda.Indirizzo = updateAzienda.Indirizzo;
+            azienda.Nome = input.Nome;
+            azienda.Indirizzo = input.Indirizzo;
             await db.SaveChangesAsync();
             return Results.NoContent();
         });
@@ -963,7 +999,7 @@ public static class ProdottoEndpoints
             return Results.Ok(prodotti);
         });
 
-        app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoDTO prodottoDTO) =>
+        app.MapPost("/aziende/{id}/prodotti", async (AziendaDbContext db, int id, ProdottoInputDTO input) =>
         {
             if (!await db.Aziende.AnyAsync(a => a.Id == id))
             {
@@ -972,8 +1008,8 @@ public static class ProdottoEndpoints
 
             Prodotto prodotto = new()
             {
-                Nome = prodottoDTO.Nome,
-                Descrizione = prodottoDTO.Descrizione,
+                Nome = input.Nome,
+                Descrizione = input.Descrizione,
                 AziendaId = id
             };
             db.Prodotti.Add(prodotto);
@@ -995,12 +1031,12 @@ public static class ProdottoEndpoints
                 ? Results.Ok(new ProdottoDTO(prodotto))
                 : Results.NotFound());
 
-        app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoDTO updateProdotto, int id) =>
+        app.MapPut("/prodotti/{id}", async (AziendaDbContext db, ProdottoInputDTO input, int id) =>
         {
             Prodotto? prodotto = await db.Prodotti.FindAsync(id);
             if (prodotto is null) return Results.NotFound();
-            prodotto.Nome = updateProdotto.Nome;
-            prodotto.Descrizione = updateProdotto.Descrizione;
+            prodotto.Nome = input.Nome;
+            prodotto.Descrizione = input.Descrizione;
             await db.SaveChangesAsync();
             return Results.NoContent();
         });
@@ -1051,7 +1087,7 @@ public static class SviluppatoreEndpoints
                 .Select(s => new SviluppatoreDTO(s))
                 .ToListAsync()));
 
-        app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreDTO sviluppatoreDTO) =>
+        app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreInputDTO input) =>
         {
             if (!await db.Aziende.AnyAsync(a => a.Id == id))
             {
@@ -1060,8 +1096,8 @@ public static class SviluppatoreEndpoints
 
             Sviluppatore sviluppatore = new()
             {
-                Nome = sviluppatoreDTO.Nome,
-                Cognome = sviluppatoreDTO.Cognome,
+                Nome = input.Nome,
+                Cognome = input.Cognome,
                 AziendaId = id
             };
             db.Sviluppatori.Add(sviluppatore);
@@ -1139,12 +1175,12 @@ public static class SviluppatoreEndpoints
                 ? Results.Ok(new SviluppatoreDTO(sviluppatore))
                 : Results.NotFound());
 
-        app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreDTO updateSviluppatore, int id) =>
+        app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreInputDTO input, int id) =>
         {
             Sviluppatore? sviluppatore = await db.Sviluppatori.FindAsync(id);
             if (sviluppatore is null) return Results.NotFound();
-            sviluppatore.Nome = updateSviluppatore.Nome;
-            sviluppatore.Cognome = updateSviluppatore.Cognome;
+            sviluppatore.Nome = input.Nome;
+            sviluppatore.Cognome = input.Cognome;
             await db.SaveChangesAsync();
             return Results.NoContent();
         });

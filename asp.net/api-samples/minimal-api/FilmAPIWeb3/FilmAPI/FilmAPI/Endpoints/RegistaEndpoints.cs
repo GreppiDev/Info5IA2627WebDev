@@ -41,7 +41,7 @@ public static class RegistaEndpoints
 
 		//POST /registi/{id}/films
 		//aggiunge un film al regista con l'id specificato
-		group.MapPost("/registi/{id}/films", async (FilmDbContext db, int id, FilmDTO filmDTO) =>
+		group.MapPost("/registi/{id}/films", async (FilmDbContext db, int id, FilmDelRegistaInputDTO input) =>
 		{
 			//verifico che il regista con l'id specificato esista
 			Regista? regista = await db.Registi.FindAsync(id);
@@ -52,18 +52,15 @@ public static class RegistaEndpoints
 			//creo un oggetto film
 			Film film = new()
 			{
-				Titolo = filmDTO.Titolo,
-				DataProduzione = filmDTO.DataProduzione,
-				Durata = filmDTO.Durata,
-				RegistaId = filmDTO.RegistaId
+				Titolo = input.Titolo,
+				DataProduzione = input.DataProduzione,
+				Durata = input.Durata,
+				RegistaId = regista.Id
 			};
 			//salvo il film
 			db.Films.Add(film);
 			await db.SaveChangesAsync();
-			//restituisco la risposta al client
-			//creo un nuovo DTO
-			FilmDTO returnedFilmDTO = new(film);
-			return Results.Created($"/registi/{returnedFilmDTO.Id}/films", returnedFilmDTO);
+			return Results.Created($"/api/films/{film.Id}", new FilmDTO(film));
 
 		});
 		//GET /registi
@@ -92,36 +89,36 @@ public static class RegistaEndpoints
 		});
 		//POST /registi
 		//crea un nuovo regista
-		group.MapPost("/registi", async (FilmDbContext db, RegistaDTO registaDTO) =>
+		group.MapPost("/registi", async (FilmDbContext db, RegistaInputDTO input) =>
 		{
-			//creo il regista a partire da RegistaDTO
+			//creo il regista a partire dal DTO di input
 			Regista regista = new()
 			{
-				Nome = registaDTO.Nome,
-				Cognome = registaDTO.Cognome,
-				Nazionalità = registaDTO.Nazionalità,
-				TmdbId = registaDTO.TmdbId
+				Nome = input.Nome,
+				Cognome = input.Cognome,
+				Nazionalità = input.Nazionalità,
+				TmdbId = input.TmdbId
 			};
 			
 			// Check if director with same TmdbId already exists
-			if (registaDTO.TmdbId.HasValue)
+			if (input.TmdbId.HasValue)
 			{
 				var existingRegista = await db.Registi
-					.FirstOrDefaultAsync(r => r.TmdbId == registaDTO.TmdbId);
+					.FirstOrDefaultAsync(r => r.TmdbId == input.TmdbId);
 				if (existingRegista != null)
 				{
-					return Results.Conflict($"Director with TmdbId {registaDTO.TmdbId} already exists");
+					return Results.Conflict($"Director with TmdbId {input.TmdbId} already exists");
 				}
 			}
 			//aggiungo il regista al DB
 			db.Registi.Add(regista);
 			//salvo le modifiche
 			await db.SaveChangesAsync();
-			return Results.Created($"/registi/{regista.Id}", new RegistaDTO(regista));
+			return Results.Created($"/api/registi/{regista.Id}", new RegistaDTO(regista));
 		});
 		//PUT /registi/{id}
 		//modifica il regista con l'id specificato
-		group.MapPut("/registi/{id}", async (FilmDbContext db, int id, RegistaDTO registaDTO) =>
+		group.MapPut("/registi/{id}", async (FilmDbContext db, int id, RegistaInputDTO input) =>
 		{
 			//verifico che il regista esista
 			Regista? regista = await db.Registi.FindAsync(id);
@@ -130,20 +127,20 @@ public static class RegistaEndpoints
 				return Results.NotFound();
 			}
 			//aggiorno i campi del regista
-			regista.Nome = registaDTO.Nome;
-			regista.Cognome = registaDTO.Cognome;
-			regista.Nazionalità = registaDTO.Nazionalità;
+			regista.Nome = input.Nome;
+			regista.Cognome = input.Cognome;
+			regista.Nazionalità = input.Nazionalità;
 			// Check if director with same TmdbId already exists
-			if (registaDTO.TmdbId.HasValue)
+			if (input.TmdbId.HasValue)
 			{
 				var existingRegista = await db.Registi
-					.FirstOrDefaultAsync(r => r.TmdbId == registaDTO.TmdbId);
+					.FirstOrDefaultAsync(r => r.TmdbId == input.TmdbId && r.Id != id);
 				if (existingRegista != null)
 				{
-					return Results.Conflict($"Director with TmdbId {registaDTO.TmdbId} already exists");
+					return Results.Conflict($"Director with TmdbId {input.TmdbId} already exists");
 				}
 			}
-			regista.TmdbId = registaDTO.TmdbId;
+			regista.TmdbId = input.TmdbId;
 			//salvo le modifiche
 			await db.SaveChangesAsync();
 			return Results.NoContent();

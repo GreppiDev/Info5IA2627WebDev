@@ -24,10 +24,10 @@ public static class SviluppatoreEndpoints
         });
 
         // ORIGINALE LINQ:
-        // app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreDTO sviluppatoreDTO) => { ... FindAsync Azienda, Add Sviluppatore, SaveChangesAsync ... });
+        // app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreInputDTO input) => { ... FindAsync Azienda, Add Sviluppatore, SaveChangesAsync ... });
 
         // CON SQL RAW (INSERT + Get ID)
-        app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreDTO sviluppatoreDTO) =>
+        app.MapPost("/aziende/{id}/sviluppatori", async (AziendaDbContext db, int id, SviluppatoreInputDTO input) =>
         {
             // 1. Verifica esistenza Azienda
              var aziendaExists = await db.Database
@@ -38,7 +38,7 @@ public static class SviluppatoreEndpoints
             }
 
             // Validazione DTO base
-            if (sviluppatoreDTO == null || string.IsNullOrWhiteSpace(sviluppatoreDTO.Nome) || string.IsNullOrWhiteSpace(sviluppatoreDTO.Cognome))
+            if (input == null || string.IsNullOrWhiteSpace(input.Nome) || string.IsNullOrWhiteSpace(input.Cognome))
                 return Results.BadRequest("Dati sviluppatore non validi.");
 
             using var transaction = await db.Database.BeginTransactionAsync();
@@ -47,7 +47,7 @@ public static class SviluppatoreEndpoints
                 // 2. Esegui INSERT
                 int rowsAffected = await db.Database.ExecuteSqlAsync(
                     $@"INSERT INTO Sviluppatori (Nome, Cognome, AziendaId)
-                       VALUES ({sviluppatoreDTO.Nome}, {sviluppatoreDTO.Cognome}, {id})"); // Usa id dalla route
+                       VALUES ({input.Nome}, {input.Cognome}, {id})"); // Usa id dalla route
 
                 int generatedId = 0;
                 if (rowsAffected > 0)
@@ -59,10 +59,15 @@ public static class SviluppatoreEndpoints
 
                     await transaction.CommitAsync();
 
-                    // Aggiorna DTO e restituisci
-                    sviluppatoreDTO.Id = generatedId;
-                    sviluppatoreDTO.AziendaId = id;
-                    return Results.Created($"/aziende/{id}/sviluppatori/{generatedId}", sviluppatoreDTO);
+                    var response = new SviluppatoreDTO
+                    {
+                        Id = generatedId,
+                        AziendaId = id,
+                        Nome = input.Nome,
+                        Cognome = input.Cognome
+                    };
+
+                    return Results.Created($"/sviluppatori/{generatedId}", response);
                 }
                 else
                 {
@@ -181,19 +186,19 @@ public static class SviluppatoreEndpoints
         });
 
         // ORIGINALE LINQ:
-        // app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreDTO updateSviluppatore, int id) => { ... FindAsync, update, SaveChangesAsync ... });
+        // app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreInputDTO input, int id) => { ... FindAsync, update, SaveChangesAsync ... });
 
         // CON SQL RAW (UPDATE)
-        app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreDTO updateSviluppatore, int id) =>
+        app.MapPut("/sviluppatori/{id}", async (AziendaDbContext db, SviluppatoreInputDTO input, int id) =>
         {
              // Validazione DTO
-            if (updateSviluppatore == null || string.IsNullOrWhiteSpace(updateSviluppatore.Nome) || string.IsNullOrWhiteSpace(updateSviluppatore.Cognome))
+            if (input == null || string.IsNullOrWhiteSpace(input.Nome) || string.IsNullOrWhiteSpace(input.Cognome))
                 return Results.BadRequest("Dati sviluppatore non validi.");
 
             int rowsAffected = await db.Database.ExecuteSqlAsync(
                 $@"UPDATE Sviluppatori
-                   SET Nome = {updateSviluppatore.Nome},
-                       Cognome = {updateSviluppatore.Cognome}
+                   SET Nome = {input.Nome},
+                       Cognome = {input.Cognome}
                    WHERE Id = {id}");
 
             return rowsAffected > 0 ? Results.NoContent() : Results.NotFound();

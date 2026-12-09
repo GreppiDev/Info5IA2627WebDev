@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using PizzaStoreV1.Data;
 using PizzaStoreV1.Model;
+using PizzaStoreV1.ModelDTO;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -36,23 +37,27 @@ if (app.Environment.IsDevelopment())
 //creations of API Endpoint Routes
 app.MapGet("/", () => "Hello World!");
 
-app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.ToListAsync());
+app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 
-app.MapPost("/pizza", async (PizzaDb db, Pizza pizza) =>
+app.MapPost("/pizza", async (PizzaDb db, PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
 
-app.MapGet("/pizza/{id}", async (PizzaDb db, int id) => await db.Pizzas.FindAsync(id));
+app.MapGet("/pizza/{id}", async (PizzaDb db, int id) =>
+	await db.Pizzas.FindAsync(id) is Pizza pizza
+		? new PizzaDTO(pizza.Id, pizza.Name, pizza.Description)
+		: null);
 
-app.MapPut("/pizza/{id}", async (PizzaDb db, Pizza updatePizza, int id) =>
+app.MapPut("/pizza/{id}", async (PizzaDb db, PizzaInputDTO input, int id) =>
 {
 	var pizza = await db.Pizzas.FindAsync(id);
 	if (pizza is null) return Results.NotFound();
-	pizza.Name = updatePizza.Name;
-	pizza.Description = updatePizza.Description;
+	pizza.Name = input.Name;
+	pizza.Description = input.Description;
 	await db.SaveChangesAsync();
 	return Results.NoContent();
 });

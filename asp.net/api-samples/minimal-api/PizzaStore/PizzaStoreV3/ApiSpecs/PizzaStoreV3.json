@@ -49,7 +49,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Pizza"
+                    "$ref": "#/components/schemas/PizzaDTO"
                   }
                 }
               }
@@ -84,7 +84,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Pizza"
+                  "$ref": "#/components/schemas/PizzaDTO"
                 }
               }
             }
@@ -120,7 +120,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Pizza"
+                "$ref": "#/components/schemas/PizzaInputDTO"
               }
             }
           },
@@ -215,19 +215,26 @@
           "PizzaStoreV3"
         ],
         "requestBody": {
-          "description": "The pizza to post",
+          "description": "The pizza to create",
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Pizza"
+                "$ref": "#/components/schemas/PizzaInputDTO"
               }
             }
           },
           "required": true
         },
         "responses": {
-          "200": {
-            "description": "OK"
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PizzaDTO"
+                }
+              }
+            }
           }
         }
       }
@@ -235,9 +242,11 @@
   },
   "components": {
     "schemas": {
-      "Pizza": {
+      "PizzaDTO": {
         "required": [
-          "id"
+          "id",
+          "name",
+          "description"
         ],
         "type": "object",
         "properties": {
@@ -250,6 +259,26 @@
             "description": "The unique identifier for the pizza",
             "format": "int32"
           },
+          "name": {
+            "maxLength": 120,
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The name of the pizza"
+          },
+          "description": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Description of the pizza"
+          }
+        }
+      },
+      "PizzaInputDTO": {
+        "type": "object",
+        "properties": {
           "name": {
             "maxLength": 120,
             "type": [

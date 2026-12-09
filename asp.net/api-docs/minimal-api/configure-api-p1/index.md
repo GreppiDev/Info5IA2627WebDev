@@ -85,6 +85,7 @@ La configurazione di una applicazione ASP.NET Core per il supporto a `OpenAPI` e
 using Microsoft.EntityFrameworkCore;
 using PizzaStoreV3.Data;
 using PizzaStoreV3.Model;
+using PizzaStoreV3.ModelDTO;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -119,23 +120,27 @@ if (app.Environment.IsDevelopment())
 //creations of API Endpoint Routes
 app.MapGet("/", () => "Hello World!");
 
-app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.ToListAsync());
+app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 
-app.MapPost("/pizza", async (PizzaDb db, Pizza pizza) =>
+app.MapPost("/pizza", async (PizzaDb db, PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
 
-app.MapGet("/pizza/{id}", async (PizzaDb db, int id) => await db.Pizzas.FindAsync(id));
+app.MapGet("/pizza/{id}", async (PizzaDb db, int id) =>
+	await db.Pizzas.FindAsync(id) is Pizza pizza
+		? new PizzaDTO(pizza.Id, pizza.Name, pizza.Description)
+		: null);
 
-app.MapPut("/pizza/{id}", async (PizzaDb db, Pizza updatePizza, int id) =>
+app.MapPut("/pizza/{id}", async (PizzaDb db, PizzaInputDTO input, int id) =>
 {
 	var pizza = await db.Pizzas.FindAsync(id);
 	if (pizza is null) return Results.NotFound();
-	pizza.Name = updatePizza.Name;
-	pizza.Description = updatePizza.Description;
+	pizza.Name = input.Name;
+	pizza.Description = input.Description;
 	await db.SaveChangesAsync();
 	return Results.NoContent();
 });
@@ -459,13 +464,16 @@ Support for these default content types is built in to Minimal APIs, and other c
 
 ```cs
 var pizzaGroup = app.MapGroup("pizza");
-pizzaGroup.MapPost("/", async (PizzaDb db, [Description("The pizza to post")] Pizza pizza) =>
+pizzaGroup.MapPost("/", async (PizzaDb db, [Description("The pizza to create")] PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
 ```
+
+In OpenAPI, il parametro `PizzaInputDTO input` definisce lo schema di `requestBody`. `TypedResults.Created` aggiunge invece ai metadati della risposta `201` il tipo `PizzaDTO`. L’identificativo compare nello schema della risposta.
 
 ###### [Describe response types](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/include-metadata?view=aspnetcore-11.0&tabs=minimal-apis#describe-response-types)
 
@@ -493,13 +501,13 @@ In Minimal APIs, the [Produces](https://learn.microsoft.com/en-us/dotnet/api/mi
 The [Produces](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.http.openapiroutehandlerbuilderextensions.produces) extension method can specify an endpoint's response type, with a default status code of 200 and a default content type of `application/json`. The following example illustrates this:
 
 ```cs
-app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.ToListAsync()).Produces<IList<Pizza>>();
+app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync()).Produces<IList<Pizza>>();
 ```
 
 The [`[ProducesResponseType]`](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.mvc.producesresponsetypeattribute) can be used to add response metadata to an endpoint. Note that the attribute is applied to the route handler method, not the method invocation to create the route, as shown in the following example:
 
 ```cs
-app.MapGet("/pizzas", [ProducesResponseType<List<Pizza>>(200)] async (PizzaDb db) => await db.Pizzas.ToListAsync());
+app.MapGet("/pizzas", [ProducesResponseType<List<Pizza>>(200)] async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 ```
 
 Using [TypedResults](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.http.typedresults) in the implementation of an endpoint's route handler automatically includes the response type metadata for the endpoint. For example, the following code automatically annotates the endpoint with a response under the `200` status code with an `application/json` content type.
@@ -507,7 +515,7 @@ Using [TypedResults](https://learn.microsoft.com/en-us/dotnet/api/microsoft.asp
 ```cs
 app.MapGet("/pizzas", async (PizzaDb db) => {
 	
-	var pizzas =await db.Pizzas.ToListAsync();
+	var pizzas =await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync();
 	return TypedResults.Ok(pizzas);
 	});
 ```
@@ -552,20 +560,20 @@ If an endpoint can return different response types in different scenarios, you c
 app.MapGet("/pizza/{id}", async (int id, PizzaDb db) =>
 		 await db.Pizzas.FindAsync(id)
 		 is Pizza pizza
-		 ? Results.Ok(pizza)
+		 ? Results.Ok(new PizzaDTO(pizza.Id, pizza.Name, pizza.Description))
 		 : Results.NotFound())
-   .Produces<Pizza>(StatusCodes.Status200OK)
+   .Produces<PizzaDTO>(StatusCodes.Status200OK)
    .Produces(StatusCodes.Status404NotFound);
 ```
 
 Use [Results<TResult1,TResult2,TResult3,TResult4,TResult5,TResult6>](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.http.httpresults.results-6) in the signature and [TypedResults](https://learn.microsoft.com/en-us/dotnet/api/microsoft.aspnetcore.http.typedresults) in the body of the handler, as shown in the following example:
 
 ```cs
-app.MapGet("/pizza/{id}", async Task<Results<Ok<Pizza>, NotFound>> (int id, PizzaDb db) =>
+app.MapGet("/pizza/{id}", async Task<Results<Ok<PizzaDTO>, NotFound>> (int id, PizzaDb db) =>
 {
 	return await db.Pizzas.FindAsync(id)
 			is Pizza pizza
-				? TypedResults.Ok(pizza)
+				? TypedResults.Ok(new PizzaDTO(pizza.Id, pizza.Name, pizza.Description))
 				: TypedResults.NotFound();
 });
 ```
@@ -647,41 +655,38 @@ The following table summarizes attributes from the `System.ComponentModel` nam
 | [`[MaxLength]`](https://learn.microsoft.com/en-us/dotnet/api/system.componentmodel.dataannotations.maxlengthattribute) | Sets the `maxLength` of a string. |
 | [`[RegularExpression]`](https://learn.microsoft.com/en-us/dotnet/api/system.componentmodel.dataannotations.regularexpressionattribute) | Sets the `pattern` of a string. |
 
-Note that in controller-based apps, these attributes add filters to the operation to validate that any incoming data satisfies the constraints. In Minimal APIs, these attributes set the metadata in the generated schema but validation must be performed explicitly via an endpoint filter, in the route handler's logic, or via a third-party package.
+Gli attributi descrivono i vincoli nello schema. Per farli rispettare a runtime occorre configurare la validazione della Minimal API o gestire i controlli nell’handler o in un filtro.
 
-Attributes can also be placed on parameters in the parameter list of a record definition but must include the `property` modifier. For example:
-
-```cs
-public record Todo(
-    [property: Required]
-    [property: Description("The unique identifier for the todo")]
-    int Id,
-    [property: Description("The title of the todo")]
-    [property: MaxLength(120)]
-    string Title,
-    [property: Description("Whether the todo has been completed")]
-    bool Completed
-) {}
-```
-
-Or in case of a Class:
+Nel contratto di `PizzaStoreV3`, gli attributi sulle proprietà del DTO di input descrivono il body atteso. Sul record di output il prefisso `property:` applica gli attributi alle proprietà generate dal compilatore.
 
 ```cs
+// PizzaInputDTO.cs
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 
-namespace PizzaStoreV3.Model;
-public class Pizza
+namespace PizzaStoreV3.ModelDTO;
+
+public class PizzaInputDTO
 {
-	[property: Required]
-	[property: Description("The unique identifier for the pizza")]
-	public int Id { get; set; }
-	[property: Description("The name of the pizza")]
-	[property: MaxLength(120)]
-	public string? Name { get; set; }
-	[property: Description("Description of the pizza")]
-	public string? Description { get; set; }
+    [MaxLength(120)]
+    [Description("The name of the pizza")]
+    public string? Name { get; set; }
+    [Description("Description of the pizza")]
+    public string? Description { get; set; }
 }
+```
+
+```cs
+// PizzaDTO.cs
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+
+namespace PizzaStoreV3.ModelDTO;
+
+public sealed record PizzaDTO(
+    [property: Required, Description("The unique identifier for the pizza")] int Id,
+    [property: MaxLength(120), Description("The name of the pizza")] string? Name,
+    [property: Description("Description of the pizza")] string? Description);
 ```
 
 ## [Route Handlers in Minimal API apps](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/route-handlers)
@@ -959,30 +964,31 @@ public static class MapEndpoints
                 : TypedResults.NotFound();
     }
 
-    static async Task<Created<TodoItemDTO>> CreateTodo(TodoItemDTO todoItemDTO, TodoDb db)
+    static async Task<Created<TodoItemDTO>> CreateTodo(TodoItemInputDTO input, TodoDb db, HttpRequest request)
     {
         var todoItem = new Todo
         {
-            Name = todoItemDTO.Name,
-            IsComplete = todoItemDTO.IsComplete,
+            Name = input.Name,
+            IsComplete = input.IsComplete,
             Secret = "Secret data"
         };
         db.Todos.Add(todoItem);
         await db.SaveChangesAsync();
         //l'Id viene stabilito dal database
-        todoItemDTO = new TodoItemDTO(todoItem);
+        var response = new TodoItemDTO(todoItem);
 
-        return TypedResults.Created($"/todoitems/{todoItemDTO.Id}", todoItemDTO);
+        var collectionPath = request.Path.ToUriComponent().TrimEnd('/');
+        return TypedResults.Created($"{request.PathBase}{collectionPath}/{response.Id}", response);
     }
 
-    static async Task<Results<NotFound, NoContent>> UpdateTodo(int id, TodoItemDTO todoItemDTO, TodoDb db)
+    static async Task<Results<NotFound, NoContent>> UpdateTodo(int id, TodoItemInputDTO input, TodoDb db)
     {
         var todo = await db.Todos.FindAsync(id);
 
         if (todo is null) return TypedResults.NotFound();
 
-        todo.Name = todoItemDTO.Name;
-        todo.IsComplete = todoItemDTO.IsComplete;
+        todo.Name = input.Name;
+        todo.IsComplete = input.IsComplete;
 
         await db.SaveChangesAsync();
 
@@ -1019,7 +1025,21 @@ public class Todo
 
 ```
 
-La classe `TodoItemDTO.cs`
+Il gruppo riusa lo stesso DTO per POST e PUT perché entrambi accettano `Name` e `IsComplete`. Il tipo di ritorno `Created<TodoItemDTO>` descrive invece il body del `201` in OpenAPI. Il percorso della richiesta permette di generare un header `Location` valido per entrambi i gruppi, `/public/todos` e `/private/todos`.
+
+`TodoItemInputDTO.cs`
+
+```cs
+namespace TodoApiV2;
+
+public class TodoItemInputDTO
+{
+    public string? Name { get; set; }
+    public bool IsComplete { get; set; }
+}
+```
+
+`TodoItemDTO.cs`
 
 ```cs
 namespace TodoApiV2;
@@ -1203,15 +1223,15 @@ app.MapGet("/pizza/{id}", async (int id, PizzaDb db) =>
 		}
 		return	await db.Pizzas.FindAsync(id)
 		is Pizza pizza
-		? Results.Ok(pizza)
+		? Results.Ok(new PizzaDTO(pizza.Id, pizza.Name, pizza.Description))
 		: Results.NotFound();
 	})
-   .Produces<Pizza>(StatusCodes.Status200OK)
+   .Produces<PizzaDTO>(StatusCodes.Status200OK)
    .Produces(StatusCodes.Status404NotFound)
    .Produces(StatusCodes.Status400BadRequest);
 ```
 
-The `/pizza/{id}` endpoint produces `200 OK` with a `json` representation of `Pizza` when `id` is greater than `0`, otherwise a `400 BAD REQUEST` status code **without a response body**. For more information about creating a response, see [Create responses in Minimal API apps](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/responses?view=aspnetcore-11.0).
+Per un ID negativo, `GET /pizza/{id}` restituisce `400 Bad Request`. Per un ID valido, restituisce `200 OK` con un `PizzaDTO` se la pizza esiste, oppure `404 Not Found` se manca. For more information about creating a response, see [Create responses in Minimal API apps](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/responses?view=aspnetcore-11.0).
 
 :memo: **Per impostazione predefinita quando un'applicazione ASP.NET Core restituisce un codice di errore HTTP compreso tra 400 e 599, la risposta ha un body vuoto (c'è solo l'header del messaggio HTTP con il codice d'errore). Per fare in modo che la risposta dell'applicazione abbia un body non vuoto in caso di errore si può procedere con una modifica dello `Status Code Pages middleware`, come indicato di seguito**
 

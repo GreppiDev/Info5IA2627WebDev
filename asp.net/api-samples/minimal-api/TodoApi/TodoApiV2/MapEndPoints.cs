@@ -35,30 +35,31 @@ public static class MapEndpoints
                 : TypedResults.NotFound();
     }
 
-    static async Task<Created<TodoItemDTO>> CreateTodo(TodoItemDTO todoItemDTO, TodoDb db)
+    static async Task<Created<TodoItemDTO>> CreateTodo(TodoItemInputDTO input, TodoDb db, HttpRequest request)
     {
         var todoItem = new Todo
         {
-            Name = todoItemDTO.Name,
-            IsComplete = todoItemDTO.IsComplete,
+            Name = input.Name,
+            IsComplete = input.IsComplete,
             Secret = "Secret data"
         };
         db.Todos.Add(todoItem);
         await db.SaveChangesAsync();
         //l'Id viene stabilito dal database
-        todoItemDTO = new TodoItemDTO(todoItem);
+        var response = new TodoItemDTO(todoItem);
 
-        return TypedResults.Created($"/todoitems/{todoItemDTO.Id}", todoItemDTO);
+        var collectionPath = request.Path.ToUriComponent().TrimEnd('/');
+        return TypedResults.Created($"{request.PathBase}{collectionPath}/{response.Id}", response);
     }
 
-    static async Task<Results<NotFound, NoContent>> UpdateTodo(int id, TodoItemDTO todoItemDTO, TodoDb db)
+    static async Task<Results<NotFound, NoContent>> UpdateTodo(int id, TodoItemInputDTO input, TodoDb db)
     {
         var todo = await db.Todos.FindAsync(id);
 
         if (todo is null) return TypedResults.NotFound();
 
-        todo.Name = todoItemDTO.Name;
-        todo.IsComplete = todoItemDTO.IsComplete;
+        todo.Name = input.Name;
+        todo.IsComplete = input.IsComplete;
 
         await db.SaveChangesAsync();
 

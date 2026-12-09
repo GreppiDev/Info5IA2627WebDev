@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi;
 using PizzaStoreV3.Data;
 using PizzaStoreV3.Model;
+using PizzaStoreV3.ModelDTO;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -67,32 +68,33 @@ app.MapGet("/", () => "Hello World!");
 
 //in questo caso non cambia nulla nel documento di OpenAPI prodotto
 //perché il return type verrebbe inferito automaticamente
-//app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.ToListAsync()).Produces<IList<Pizza>>();
+//app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync()).Produces<IList<PizzaDTO>>();
 
 //in questo caso non cambia nulla nel documento di OpenAPI prodotto
 //perché il return type verrebbe inferito automaticamente
-//app.MapGet("/pizzas", [ProducesResponseType<List<Pizza>>(200)] async (PizzaDb db) => await db.Pizzas.ToListAsync());
+//app.MapGet("/pizzas", [ProducesResponseType<List<PizzaDTO>>(200)] async (PizzaDb db) => await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 
 //in questo caso non cambia nulla nel documento di OpenAPI prodotto
 //perché il return type verrebbe inferito automaticamente
 app.MapGet("/pizzas", async (PizzaDb db) => {
 	
-	var pizzas =await db.Pizzas.ToListAsync();
+	var pizzas =await db.Pizzas.Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync();
 	return TypedResults.Ok(pizzas);
 	});
 
 var pizzaGroup = app.MapGroup("pizza");
-pizzaGroup.MapPost("/", async (PizzaDb db,[Description("The pizza to post") ] Pizza pizza) =>
+pizzaGroup.MapPost("/", async (PizzaDb db, [Description("The pizza to create")] PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
-// app.MapGet("/pizza/{id}", async Task<Results<Ok<Pizza>, NotFound>> (int id, PizzaDb db) =>
+// app.MapGet("/pizza/{id}", async Task<Results<Ok<PizzaDTO>, NotFound>> (int id, PizzaDb db) =>
 // {
 // 	return await db.Pizzas.FindAsync(id)
 // 			is Pizza pizza
-// 				? TypedResults.Ok(pizza)
+// 				? TypedResults.Ok(new PizzaDTO(pizza.Id, pizza.Name, pizza.Description))
 // 				: TypedResults.NotFound();
 // });
 app.MapGet("/pizza/{id}", async (int id, PizzaDb db) =>
@@ -103,20 +105,19 @@ app.MapGet("/pizza/{id}", async (int id, PizzaDb db) =>
 		}
 		return	await db.Pizzas.FindAsync(id)
 		is Pizza pizza
-		? Results.Ok(pizza)
+		? Results.Ok(new PizzaDTO(pizza.Id, pizza.Name, pizza.Description))
 		: Results.NotFound();
 	})
-   .Produces<Pizza>(StatusCodes.Status200OK)
+   .Produces<PizzaDTO>(StatusCodes.Status200OK)
    .Produces(StatusCodes.Status404NotFound)
    .Produces(StatusCodes.Status400BadRequest);
-//pizzaGroup.MapGet("/{id}", async (PizzaDb db, int id) => await db.Pizzas.FindAsync(id));
 
-pizzaGroup.MapPut("/{id}", async (PizzaDb db, Pizza updatePizza, int id) =>
+pizzaGroup.MapPut("/{id}", async (PizzaDb db, PizzaInputDTO input, int id) =>
 {
 	var pizza = await db.Pizzas.FindAsync(id);
 	if (pizza is null) return Results.NotFound();
-	pizza.Name = updatePizza.Name;
-	pizza.Description = updatePizza.Description;
+	pizza.Name = input.Name;
+	pizza.Description = input.Description;
 	await db.SaveChangesAsync();
 	return Results.NoContent();
 });

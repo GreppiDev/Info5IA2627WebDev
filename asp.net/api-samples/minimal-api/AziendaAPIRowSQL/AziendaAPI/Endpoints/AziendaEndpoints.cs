@@ -27,19 +27,19 @@ public static class AziendaEndpoints
 
         // VERSIONE CON LINQ
         // app.MapPost("/aziende",
-        //     async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
+        //     async (AziendaDbContext db, AziendaInputDTO input) =>
         // {
-        //     var azienda = new Azienda { Nome = aziendaDTO.Nome, Indirizzo = aziendaDTO.Indirizzo };
+        //     var azienda = new Azienda { Nome = input.Nome, Indirizzo = input.Indirizzo };
         //     await db.Aziende.AddAsync(azienda);
         //     await db.SaveChangesAsync();
         //     return Results.Created($"/aziende/{azienda.Id}", new AziendaDTO(azienda));
         // });
 
         // VERSIONE CON SQL INTERPOLATO
-        app.MapPost("/api/aziende", async (AziendaDbContext db, AziendaDTO aziendaDTO) =>
+        app.MapPost("/api/aziende", async (AziendaDbContext db, AziendaInputDTO input) =>
         {
             // Validazione...
-            if (aziendaDTO == null) return Results.BadRequest("Dati azienda mancanti.");
+            if (input == null) return Results.BadRequest("Dati azienda mancanti.");
 
             using var transaction = await db.Database.BeginTransactionAsync();
 
@@ -48,7 +48,7 @@ public static class AziendaEndpoints
                 // 1. Esegui l'INSERT
                 int rowsAffected = await db.Database.ExecuteSqlAsync(
                     $@"INSERT INTO Aziende (Nome,Indirizzo)
-                    VALUES ({aziendaDTO.Nome},{aziendaDTO.Indirizzo})");
+                    VALUES ({input.Nome},{input.Indirizzo})");
 
                 int generatedId = 0;
 
@@ -59,11 +59,16 @@ public static class AziendaEndpoints
                         $"SELECT LAST_INSERT_ID() AS Value") // <-- AS Value serve perché EF Core nel caso di query che restituiscono uno scalare effettua wrapping della query in una query esterna su cui invoca il campo Value
                         .SingleAsync();
 
-                    aziendaDTO.Id = generatedId;
+                    var response = new AziendaDTO
+                    {
+                        Id = generatedId,
+                        Nome = input.Nome,
+                        Indirizzo = input.Indirizzo
+                    };
 
                     await transaction.CommitAsync();
 
-                    return Results.Created($"/api/aziende/{generatedId}", aziendaDTO);
+                    return Results.Created($"/api/aziende/{generatedId}", response);
                 }
                 else
                 {
@@ -98,26 +103,26 @@ public static class AziendaEndpoints
         });
 
         // VERSIONE CON LINQ
-        // app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+        // app.MapPut("/aziende/{id}", async (AziendaDbContext db, AziendaInputDTO input, int id) =>
         // {
         //     var azienda = await db.Aziende.FindAsync(id);
         //     if (azienda is null) return Results.NotFound();
-        //     azienda.Nome = updateAzienda.Nome;
-        //     azienda.Indirizzo = updateAzienda.Indirizzo;
+        //     azienda.Nome = input.Nome;
+        //     azienda.Indirizzo = input.Indirizzo;
         //     await db.SaveChangesAsync();
         //     return Results.NoContent();
         // });
 
         // VERSIONE CON SQL INTERPOLATO
-        app.MapPut("/api/aziende/{id:int}", async (AziendaDbContext db, AziendaDTO updateAzienda, int id) =>
+        app.MapPut("/api/aziende/{id:int}", async (AziendaDbContext db, AziendaInputDTO input, int id) =>
         {
             // Validazione DTO...
-            if (updateAzienda == null || string.IsNullOrWhiteSpace(updateAzienda.Nome))
+            if (input == null || string.IsNullOrWhiteSpace(input.Nome))
                 return Results.BadRequest("Dati azienda non validi.");
 
             int rowsAffected = await db.Database.ExecuteSqlAsync(
                 $@"UPDATE Aziende
-                SET Nome = {updateAzienda.Nome}, Indirizzo = {updateAzienda.Indirizzo}
+                SET Nome = {input.Nome}, Indirizzo = {input.Indirizzo}
                 WHERE Id = {id}");
 
             // Se rowsAffected è 0, considera l'entità come non trovata.

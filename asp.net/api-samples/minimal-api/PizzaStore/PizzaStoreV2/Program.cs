@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using PizzaStoreV2.Model;
+using PizzaStoreV2.ModelDTO;
 using PizzaStoreV2.Data;
 using Scalar.AspNetCore;
 
@@ -64,24 +65,28 @@ app.MapGet("/", () => "Hello World!");
 
 //Disabling change tracking is useful for read-only scenarios because it avoids the overhead of setting up change tracking for each entity instance. You should not disable change tracking if you want to manipulate entity instances and persist those changes to the database using DbContext.SaveChanges().
 //							È utile in contesti di sola lettura 👇
-app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.AsNoTracking().ToListAsync());
+app.MapGet("/pizzas", async (PizzaDb db) => await db.Pizzas.AsNoTracking().Select(p => new PizzaDTO(p.Id, p.Name, p.Description)).ToListAsync());
 
 
-app.MapPost("/pizza", async (PizzaDb db, Pizza pizza) =>
+app.MapPost("/pizza", async (PizzaDb db, PizzaInputDTO input) =>
 {
+	var pizza = new Pizza { Name = input.Name, Description = input.Description };
 	db.Pizzas.Add(pizza);
 	await db.SaveChangesAsync();
-	return Results.Created($"/pizza/{pizza.Id}", pizza);
+	return TypedResults.Created($"/pizza/{pizza.Id}", new PizzaDTO(pizza.Id, pizza.Name, pizza.Description));
 });
 
-app.MapGet("/pizza/{id}", async (PizzaDb db, int id) => await db.Pizzas.FindAsync(id));
+app.MapGet("/pizza/{id}", async (PizzaDb db, int id) =>
+	await db.Pizzas.FindAsync(id) is Pizza pizza
+		? new PizzaDTO(pizza.Id, pizza.Name, pizza.Description)
+		: null);
 
-app.MapPut("/pizza/{id}", async (PizzaDb db, Pizza updatePizza, int id) =>
+app.MapPut("/pizza/{id}", async (PizzaDb db, PizzaInputDTO input, int id) =>
 {
 	var pizza = await db.Pizzas.FindAsync(id);
 	if (pizza is null) return Results.NotFound();
-	pizza.Name = updatePizza.Name;
-	pizza.Description = updatePizza.Description;
+	pizza.Name = input.Name;
+	pizza.Description = input.Description;
 	await db.SaveChangesAsync();
 	return Results.NoContent();
 });

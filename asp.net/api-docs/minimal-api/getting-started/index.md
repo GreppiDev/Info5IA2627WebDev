@@ -10,7 +10,8 @@
   - [Creazione di un progetto di Minimal ASP.NET Core](#creazione-di-un-progetto-di-minimal-aspnet-core)
     - [Utilizzo di .NET CLI e VS Code](#utilizzo-di-net-cli-e-vs-code)
       - [Creazione di un progetto di Minimal API ASP.NET Core con il template `web` (progetto web vuoto)](#creazione-di-un-progetto-di-minimal-api-aspnet-core-con-il-template-web-progetto-web-vuoto)
-        - [Versione finale del progetto TodoApi nel Tutorial Microsoft, con alcune aggiunte](#versione-finale-del-progetto-todoapi-nel-tutorial-microsoft-con-alcune-aggiunte)
+        - [Esempio TodoApi con DTO di input e output](#esempio-todoapi-con-dto-di-input-e-output)
+        - [Estensione facoltativa con PATCH](#estensione-facoltativa-con-patch)
       - [Creazione di un progetto di Minimal API ASP.NET Core con il template `webapi`](#creazione-di-un-progetto-di-minimal-api-aspnet-core-con-il-template-webapi)
       - [Creazione di un progetto di Minimal API ASP.NET Core con `C# Dev Kit`](#creazione-di-un-progetto-di-minimal-api-aspnet-core-con-c-dev-kit)
     - [Strumenti per il testing di API](#strumenti-per-il-testing-di-api)
@@ -388,7 +389,49 @@ Per l'aggiunta dei pacchetti `NuGet` al progetto si può procedere in diversi mo
 - Utilizzando un plugin di VS Code come, ad esempio, `Nuget Gallery`
 - Utilizzando la funzionalità di `C# Dev Kit`, che permette di aggiungere pacchetti NuGet dal `Solution Explorer`
 
-##### Versione finale del progetto TodoApi nel Tutorial Microsoft (.NET 11 + Scalar)
+##### Esempio TodoApi con DTO di input e output
+
+Una Minimal API usa i DTO (*Data Transfer Object*) per definire i dati scambiati con il client. Nell’esempio [TodoApi](../../../api-samples/minimal-api/TodoApi/TodoApi/), l’entità `Todo` contiene anche `Secret`, un dato interno al server. Gli endpoint copiano esplicitamente le proprietà tra DTO ed entità.
+
+| Operazione | Dati della richiesta | Risposta in caso di successo |
+| --- | --- | --- |
+| `POST /todoitems` | `TodoItemInputDTO` con `name` e `isComplete` | `201 Created` con `TodoItemDTO` e header `Location` |
+| `PUT /todoitems/{id}` | `id` nell’URL e `TodoItemInputDTO` nel body | `204 No Content` |
+| `GET /todoitems/{id}` | `id` nell’URL | `200 OK` con `TodoItemDTO` |
+
+POST e PUT condividono il DTO di input perché accettano gli stessi campi. Il database genera l’ID in creazione e la risposta lo rende disponibile al client. `Secret` resta nell’entità e viene assegnato dall’applicazione.
+
+Con la configurazione JSON predefinita dell’esempio, eventuali proprietà JSON estranee al DTO vengono ignorate. Per esempio, un valore `id` nel body della PUT resta senza effetto perché l’handler cerca la risorsa tramite l’ID nell’URL. Le regole sui valori accettati vanno applicate separatamente.
+
+`TodoItemInputDTO.cs`
+
+```cs
+namespace TodoApi;
+
+public class TodoItemInputDTO
+{
+    public string? Name { get; set; }
+    public bool IsComplete { get; set; }
+}
+```
+
+`TodoItemDTO.cs`
+
+```cs
+namespace TodoApi;
+
+public class TodoItemDTO
+{
+    public int Id { get; set; }
+    public string? Name { get; set; }
+    public bool IsComplete { get; set; }
+
+    public TodoItemDTO() { }
+    public TodoItemDTO(Todo todoItem) => (Id, Name, IsComplete) = (todoItem.Id, todoItem.Name, todoItem.IsComplete);
+}
+```
+
+`Program.cs`
 
 ```cs
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -423,7 +466,6 @@ todoItems.MapGet("/complete", GetCompleteTodos);
 todoItems.MapGet("/{id}", GetTodo);
 todoItems.MapPost("/", CreateTodo);
 todoItems.MapPut("/{id}", UpdateTodo);
-todoItems.MapPatch("/{id}", PatchTodo);
 todoItems.MapDelete("/{id}", DeleteTodo);
 
 app.Run();
@@ -448,44 +490,30 @@ static async Task<Results<Ok<TodoItemDTO>, NotFound>> GetTodo(int id, TodoDb db)
 			: TypedResults.NotFound();
 }
 
-static async Task<Created<TodoItemDTO>> CreateTodo(TodoItemDTO todoItemDTO, TodoDb db)
+static async Task<Created<TodoItemDTO>> CreateTodo(TodoItemInputDTO input, TodoDb db)
 {
 	var todoItem = new Todo
 	{
-		Name = todoItemDTO.Name,
-		IsComplete = todoItemDTO.IsComplete,
+		Name = input.Name,
+		IsComplete = input.IsComplete,
 		Secret = "Secret data"
 	};
 	db.Todos.Add(todoItem);
 	await db.SaveChangesAsync();
 	// L'Id viene stabilito dal database
-	todoItemDTO = new TodoItemDTO(todoItem);
+	var response = new TodoItemDTO(todoItem);
 
-	return TypedResults.Created($"/todoitems/{todoItemDTO.Id}", todoItemDTO);
+	return TypedResults.Created($"/todoitems/{response.Id}", response);
 }
 
-static async Task<Results<NotFound, NoContent>> UpdateTodo(int id, TodoItemDTO todoItemDTO, TodoDb db)
+static async Task<Results<NotFound, NoContent>> UpdateTodo(int id, TodoItemInputDTO input, TodoDb db)
 {
 	var todo = await db.Todos.FindAsync(id);
 
 	if (todo is null) return TypedResults.NotFound();
 
-	todo.Name = todoItemDTO.Name;
-	todo.IsComplete = todoItemDTO.IsComplete;
-
-	await db.SaveChangesAsync();
-
-	return TypedResults.NoContent();
-}
-
-static async Task<Results<NotFound, NoContent>> PatchTodo(int id, TodoPatchDto inputTodo, TodoDb db)
-{
-	var todo = await db.Todos.FindAsync(id);
-
-	if (todo is null) return TypedResults.NotFound();
-
-	if (inputTodo.Name is not null) todo.Name = inputTodo.Name;
-	if (inputTodo.IsComplete is not null) todo.IsComplete = inputTodo.IsComplete.Value;
+	todo.Name = input.Name;
+	todo.IsComplete = input.IsComplete;
 
 	await db.SaveChangesAsync();
 
@@ -503,6 +531,36 @@ static async Task<Results<NoContent, NotFound>> DeleteTodo(int id, TodoDb db)
 	return TypedResults.NotFound();
 }
 ```
+
+##### Estensione facoltativa con PATCH
+
+Per aggiungere un aggiornamento parziale, crea `TodoPatchDTO.cs` e registra la rotta in `Program.cs` prima di `app.Run()`. Aggiungi anche l’handler qui sotto.
+
+```cs
+namespace TodoApi;
+
+public sealed record TodoPatchDTO(string? Name, bool? IsComplete);
+```
+
+```cs
+todoItems.MapPatch("/{id}", PatchTodo);
+
+static async Task<Results<NotFound, NoContent>> PatchTodo(int id, TodoPatchDTO inputTodo, TodoDb db)
+{
+	var todo = await db.Todos.FindAsync(id);
+
+	if (todo is null) return TypedResults.NotFound();
+
+	if (inputTodo.Name is not null) todo.Name = inputTodo.Name;
+	if (inputTodo.IsComplete is not null) todo.IsComplete = inputTodo.IsComplete.Value;
+
+	await db.SaveChangesAsync();
+
+	return TypedResults.NoContent();
+}
+```
+
+Un body `{"isComplete": false}` aggiorna soltanto lo stato. In questo esempio sia un campo omesso sia un `null` esplicito lasciano il valore precedente. Per consentire, per esempio, di cancellare il nome inviando `{"name": null}`, occorre un meccanismo che rilevi anche la presenza del campo.
 
 #### Creazione di un progetto di Minimal API ASP.NET Core con il template `webapi`
 
@@ -531,7 +589,6 @@ Il command line [`curl`](https://curl.se/) è stato già introdotto nel corso di
     -H 'accept: */*' `
     -H 'Content-Type: application/json' `
     -d '{
-    "id": 0,
     "name": "Studiare ASP.NET",
     "isComplete": false
   }'
@@ -556,7 +613,6 @@ Il command line [`curl`](https://curl.se/) è stato già introdotto nel corso di
     -H 'accept: */*' `
     -H 'Content-Type: application/json' `
     -d '{
-    "id": 0,
     "name": "Studiare ASP.NET",
     "isComplete": false
   }'
