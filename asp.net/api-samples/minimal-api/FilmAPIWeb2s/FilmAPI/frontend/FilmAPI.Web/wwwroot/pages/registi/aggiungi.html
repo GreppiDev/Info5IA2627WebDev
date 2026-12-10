@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="it">
+
+<head>
+    <meta charset="utf-8">
+    <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
+    <link rel="icon" type="image/webp" href="/assets/favicon.webp">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
+        integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+    <link rel="stylesheet" href="/css/styles.css">
+    <title>Aggiungi regista</title>
+</head>
+
+<body>
+    <div id="header-container"></div>
+    <main>
+        <div class="container mb-10">
+            <form id="registaForm">
+                <div class="mb-3">
+                    <label for="nome" class="form-label">Nome</label>
+                    <input type="text" class="form-control" id="nome" name="nome" minlength="2" required>
+                </div>
+                <div class="mb-3">
+                    <label for="cognome" class="form-label">Cognome</label>
+                    <input type="text" class="form-control" id="cognome" name="cognome" minlength="2" required>
+                </div>
+                <div class="mb-3">
+                    <label for="nazionalità" class="form-label">Nazionalità</label>
+                    <input type="text" class="form-control" id="nazionalità" name="nazionalità" minlength="2" required>
+                </div>
+
+                <button type="submit" class="btn btn-primary">Aggiungi Regista</button>
+            </form>
+        </div>
+    </main>
+    <div id="footer-container"></div>
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+        integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+        crossorigin="anonymous">
+    </script>
+    <script src="/js/template-loader.js"></script>
+    <script src="/js/api.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', async function () {
+                // Carica i template
+                await TemplateLoader.initializeTemplates();
+            });
+        document.getElementById('registaForm').addEventListener('submit', function (event) {
+            event.preventDefault();
+
+            const nome = document.getElementById('nome').value;
+            const cognome = document.getElementById('cognome').value;
+            const nazionalità = document.getElementById('nazionalità').value;
+            apiFetch('/api/registi', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ nome: nome, cognome: cognome, nazionalità: nazionalità })
+            })
+                .then(response => response.json())
+                .then(data => {
+                    alert('Regista aggiunto con successo!');
+                    document.getElementById('registaForm').reset();
+                })
+                .catch(error => {
+                    console.error('Errore:', error);
+                    alert('Si è verificato un errore durante l\'aggiunta del regista.');
+                });
+        });
+    </script>
+</body>
+</html>
