@@ -71,6 +71,13 @@
 
    1. [Responsive User Interface](./web/web-docs/responsive-ui/index.md)
 
+### Architetture delle Applicazioni Web trattate nel corso
+
+ 1. [Architetture delle Applicazioni Web: panoramica del percorso](./web/web-docs/web-architectures/panoramica/index.md)
+ 2. [Architettura Same-Origin: Pagine Statiche in ASP.NET Core e Fetch API (`FilmAPIWeb1` e `FilmAPIWeb2`)](./web/web-docs/web-architectures/monolite-statico-fetch/index.md)
+ 3. [Architettura Disaccoppiata: Frontend e Backend Separati (`FilmAPIWeb2s`)](./web/web-docs/web-architectures/frontend-backend-separati/index.md)
+ 4. [Verso un'architettura reale da produzione: il caso di studio `CineBase`](./web/web-docs/web-architectures/verso-produzione-cinebase/index.md)
+
 ### ASP.NET Configuration and Secrets Management
 
    1. [ASP.NET Secrets](./asp.net/docs/secrets/index.md)
