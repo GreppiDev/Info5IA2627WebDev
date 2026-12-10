@@ -9,6 +9,8 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services to the container.
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
+// abilita la validazione automatica delle data annotation (es. [Required], [MaxLength]) sui DTO degli endpoint minimal API
+builder.Services.AddValidation();
 if (builder.Environment.IsDevelopment())
 {
 	builder.Services.AddDatabaseDeveloperPageExceptionFilter();
