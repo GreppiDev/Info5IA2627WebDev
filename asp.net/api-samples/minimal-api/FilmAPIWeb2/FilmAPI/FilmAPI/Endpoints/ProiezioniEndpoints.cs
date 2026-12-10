@@ -79,6 +79,41 @@ public static class ProiezioniEndpoints
 			return Results.Ok(new ProiezioneDTO(proiezione));
 		});
 		
+		//PUT /proiezioni/{id}
+		// aggiorna la proiezione con l'id specificato
+		group.MapPut("/proiezioni/{id}", async (FilmDbContext db, int id, ProiezioneInputDTO input) =>
+		{
+			Proiezione? proiezione = await db.Proiezioni.FindAsync(id);
+			if (proiezione is null)
+			{
+				return Results.NotFound();
+			}
+			if (await db.Films.FindAsync(input.FilmId) is null || await db.Cinemas.FindAsync(input.CinemaId) is null)
+			{
+				return Results.NotFound();
+			}
+			proiezione.FilmId = input.FilmId;
+			proiezione.CinemaId = input.CinemaId;
+			proiezione.Data = input.Data;
+			proiezione.Ora = input.Ora;
+			await db.SaveChangesAsync();
+			return Results.NoContent();
+		});
+
+		//DELETE /proiezioni/{id}
+		// elimina la proiezione con l'id specificato
+		group.MapDelete("/proiezioni/{id}", async (FilmDbContext db, int id) =>
+		{
+			Proiezione? proiezione = await db.Proiezioni.FindAsync(id);
+			if (proiezione is null)
+			{
+				return Results.NotFound();
+			}
+			db.Proiezioni.Remove(proiezione);
+			await db.SaveChangesAsync();
+			return Results.NoContent();
+		});
+
 		return group;
 	}
 	

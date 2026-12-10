@@ -47,30 +47,37 @@
     </script>
     <script src="/js/template-loader.js"></script>
     <script>
-        function loadRegistiTable(searchValue = '') {
-                const url = searchValue ? `/api/registi/?cognome=${searchValue}` : '/api/registi';
-                fetch(url)
-                    .then(response => response.json())
-                    .then(data => {
-                        const tableBody = document.getElementById('registi-table-body');
-                        tableBody.innerHTML = '';
-                        data.forEach(regista => {
-                            const row = document.createElement('tr');
-                            row.innerHTML = `
-                            <td>${regista.id}</td>
-                            <td>${regista.nome}</td>
-                            <td>${regista.cognome}</td>
-                            <td>${regista.nazionalità}</td>
-                            <td class="my-td-text-right">
-                                <a href="/registi/modifica.html?id=${regista.id}" class="btn btn-primary btn-sm">Modifica</a>
-                                <a href="/registi/cancella.html?id=${regista.id}" class="btn btn-danger btn-sm">Cancella</a>
-                            </td>
-                            `;
-                            tableBody.appendChild(row);
-                        });
-                    })
-                    .catch(error => console.error('Error fetching registi:', error));
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        let richiestaCorrente = 0;
+
+        async function loadRegistiTable(searchValue = '') {
+            const richiesta = ++richiestaCorrente;
+            const url = searchValue ? `/api/registi/?cognome=${encodeURIComponent(searchValue)}` : '/api/registi';
+            try {
+                const response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                const data = await response.json();
+                // ignora risposte superate da una ricerca più recente
+                if (richiesta !== richiestaCorrente) {
+                    return;
+                }
+                document.getElementById('registi-table-body').innerHTML = data.map(regista => `
+                    <tr>
+                        <td>${regista.id}</td>
+                        <td>${esc(regista.nome)}</td>
+                        <td>${esc(regista.cognome)}</td>
+                        <td>${esc(regista.nazionalità)}</td>
+                        <td class="my-td-text-right">
+                            <a href="/registi/modifica.html?id=${regista.id}" class="btn btn-warning btn-sm">Modifica</a>
+                            <a href="/registi/cancella.html?id=${regista.id}" class="btn btn-danger btn-sm">Cancella</a>
+                        </td>
+                    </tr>`).join('');
+            } catch (error) {
+                console.error('Error fetching registi:', error);
             }
+        }
 
         document.addEventListener('DOMContentLoaded', async function () {
             // Carica i template

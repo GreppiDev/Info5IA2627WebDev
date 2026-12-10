@@ -16,15 +16,5 @@
 		</PackageReference>
 		<PackageReference Include="Scalar.AspNetCore" Version="3.2.1" />
 	</ItemGroup>
-	
-	<!-- Ensure wwwroot files are copied to output -->
-	<ItemGroup>
-		<Content Update="wwwroot\**">
-			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-		</Content>
-	</ItemGroup>
-	<ItemGroup>
-		<Folder Include="wwwroot\" />
-	</ItemGroup>
 
 </Project>

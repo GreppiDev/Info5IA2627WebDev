@@ -15,7 +15,23 @@
     <div id="header-container"></div>
     <main>
         <div class="container mb-10">
-            <!-- page content here -->
+            <a href="/film/aggiungi.html" class="btn btn-primary mt-4">Aggiungi Film</a>
+            <h2 class="mt-4">Elenco Film</h2>
+            <div class="table-responsive-sm">
+                <table class="table table-striped table-sm">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Titolo</th>
+                            <th>Regista</th>
+                            <th>Anno</th>
+                            <th>Durata (min)</th>
+                            <th class="my-td-text-right">Azioni</th>
+                        </tr>
+                    </thead>
+                    <tbody id="film-table-body"></tbody>
+                </table>
+            </div>
         </div>
     </main>
     <div id="footer-container"></div>
@@ -28,6 +44,30 @@
         document.addEventListener('DOMContentLoaded', async function () {
             // Carica i template
             await TemplateLoader.initializeTemplates();
+
+            const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+            const tableBody = document.getElementById('film-table-body');
+            try {
+                const [films, registi] = await Promise.all([
+                    fetch('/api/films').then(r => r.json()),
+                    fetch('/api/registi').then(r => r.json())
+                ]);
+                const registaPerId = new Map(registi.map(r => [r.id, `${r.nome} ${r.cognome}`]));
+                tableBody.innerHTML = films.map(f => `
+                    <tr>
+                        <td>${f.id}</td>
+                        <td>${esc(f.titolo)}</td>
+                        <td>${esc(registaPerId.get(f.registaId) ?? f.registaId)}</td>
+                        <td>${new Date(f.dataProduzione).getFullYear()}</td>
+                        <td>${f.durata}</td>
+                        <td class="my-td-text-right">
+                            <a href="/film/modifica.html?id=${f.id}" class="btn btn-sm btn-warning">Modifica</a>
+                            <a href="/film/cancella.html?id=${f.id}" class="btn btn-sm btn-danger">Cancella</a>
+                        </td>
+                    </tr>`).join('');
+            } catch (error) {
+                console.error('Error fetching film:', error);
+            }
         });
     </script>
 </body>
